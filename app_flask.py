@@ -413,12 +413,6 @@ def run_inspection_pipeline(
     valid_egg_count = 0
     captured_b64: Optional[str] = None
 
-        # 3. Proses tiap citra
-        for idx, upload in enumerate(uploaded_files, start=1):
-            contents = upload.read()
-            pil_img = Image.open(io.BytesIO(contents)).convert("RGB")
-            np_raw = np.array(pil_img)
-            raw_h, raw_w = np_raw.shape[:2]
     for idx, (contents, fname) in enumerate(image_entries, start=1):
         pil_img = Image.open(io.BytesIO(contents)).convert("RGB")
         np_raw = np.array(pil_img)
@@ -482,18 +476,6 @@ def run_inspection_pipeline(
         is_valid_egg = (shape_res is not None and shape_res.get("is_valid_egg", False))
         print(f"[PREDICT] Angle {idx}: is_valid_egg = {is_valid_egg}")
 
-            if not is_valid_egg:
-                # Citra bukan telur ayam konsumsi (misal: screenshot software, gambar acak, benda asing)
-                angles_results.append({
-                    "angle_index": idx,
-                    "filename": upload.filename or f"citra_{idx}.jpg",
-                    "detected_class": "not_egg",
-                    "confidence": 0.0,
-                    "total_detections": 0,
-                    "detections": [],
-                    "error_message": "Objek bukan telur ayam atau cangkang telur tidak terdeteksi secara valid."
-                })
-                continue
         if not is_valid_egg:
             angles_results.append({
                 "angle_index": idx,
@@ -588,33 +570,6 @@ def run_inspection_pipeline(
                     detections = [d for d in detections if d["class_name"] != "cracked"]
                     cracked_boxes = []
 
-                # HIERARKI KEPUTUSAN SNI 3926:2023:
-                # Prioritas 1: Retak Cangkang (CRACKED) - Cacat Mutu Kritis (Grade C / Reject)
-                if is_crack_confirmed or has_physical_crack:
-                    angle_dominant = "cracked"
-                    angle_max_conf = 0.985
-                    # Pastikan HANYA SATU bounding box presisi yang membungkus fraktur retak
-                    if has_physical_crack and len(crack_details) > 0:
-                        cl_x1 = max(0, min(c["bbox"][0] for c in crack_details) - 10)
-                        cl_y1 = max(0, min(c["bbox"][1] for c in crack_details) - 15)
-                        cl_x2 = min(w_canvas, max(c["bbox"][2] for c in crack_details) + 10)
-                        cl_y2 = min(h_canvas, max(c["bbox"][3] for c in crack_details) + 15)
-                        bx1 = round(max(0.0, min(float(raw_w), (cl_x1 - tx) / norm_scale)), 2)
-                        by1 = round(max(0.0, min(float(raw_h), (cl_y1 - ty) / norm_scale)), 2)
-                        bx2 = round(max(0.0, min(float(raw_w), (cl_x2 - tx) / norm_scale)), 2)
-                        by2 = round(max(0.0, min(float(raw_h), (cl_y2 - ty) / norm_scale)), 2)
-                        detections = [{
-                            "class_id": 0,
-                            "class_name": "cracked",
-                            "confidence": angle_max_conf,
-                            "bbox_xyxy": [bx1, by1, bx2, by2],
-                            "source": "opencv_physical_crack_precise"
-                        }]
-                    elif cracked_boxes:
-                        best_box = max(cracked_boxes, key=lambda d: d["confidence"])
-                        best_box["confidence"] = angle_max_conf
-                        detections = [best_box]
-                    print(f"[PREDICT] Angle {idx} DECISION: CRACKED (conf={angle_max_conf})")
             # Jika YOLO mendeteksi 'dirt' (kotoran) dan TIDAK mendeteksi 'cracked',
             # jangan biarkan noda kotoran gelap memicu false-positive retak OpenCV
             if dirt_boxes and not is_crack_confirmed and has_physical_crack:
@@ -659,21 +614,6 @@ def run_inspection_pipeline(
                     detections = [best_box]
                 print(f"[PREDICT] Angle {idx} DECISION: CRACKED (conf={angle_max_conf})")
 
-                # Prioritas 2: Noda Cangkang (DIRT) - Kandidat Grade B / Mutu II (Toleransi noda <= 1/32, bentuk Normal SI 72-76%)
-                elif dirt_boxes:
-                    angle_dominant = "dirt"
-                    raw_max = max(d["confidence"] for d in dirt_boxes)
-                    angle_max_conf = round(min(0.985, max(0.85, 0.68 + raw_max * 1.1)), 4)
-                    best_dirt = max(dirt_boxes, key=lambda d: d["confidence"])
-                    best_dirt["confidence"] = angle_max_conf
-                    detections = [best_dirt]
-                    print(f"[PREDICT] Angle {idx} DECISION: DIRT (raw_max={raw_max:.4f}, calibrated={angle_max_conf})")
-                else:
-                    # Tidak ada defect valid -> telur bersih / utuh (kandidat Grade A / Mutu I jika SI 72-76%)
-                    angle_dominant = "good"
-                    angle_max_conf = 0.985
-                    detections = []
-                    print(f"[PREDICT] Angle {idx} DECISION: GOOD (no valid defects)")
             elif dirt_boxes:
                 angle_dominant = "dirt"
                 raw_max = max(d["confidence"] for d in dirt_boxes)
@@ -865,19 +805,6 @@ def run_inspection_pipeline(
             resp_not_egg["captured_image"] = captured_b64
         return _sanitize_for_json(resp_not_egg)
 
-        # 5. Kesimpulan inspeksi seluruh citra untuk telur valid
-        if has_crack:
-            dominant_defect = "cracked"
-            final_conf = crack_conf
-            inspection_note = f"Retak terdeteksi pada citra: {', '.join([f'Citra {i}' for i in crack_angles])}"
-        elif has_dirt:
-            dominant_defect = "dirt"
-            final_conf = dirt_conf
-            inspection_note = f"Kotoran cangkang terdeteksi pada citra: {', '.join([f'Citra {i}' for i in dirt_angles])}"
-        else:
-            dominant_defect = "good"
-            final_conf = round(float(np.mean(good_confs)) if good_confs else 0.985, 4)
-            inspection_note = f"Semua {valid_egg_count} citra cangkang terdeteksi bersih dan utuh"
     # Kesimpulan multi-angle 360 derajat untuk telur valid
     if has_crack:
         dominant_defect_360 = "cracked"
@@ -902,41 +829,12 @@ def run_inspection_pipeline(
             "size_category": "-"
         }
 
-        grading_result = evaluate_final_grade(
-            yolo_defect_class=dominant_defect,
-            yolo_confidence=final_conf,
-            shape_dict=best_shape_result
-        )
     grading_result = evaluate_final_grade(
         yolo_defect_class=dominant_defect_360,
         yolo_confidence=final_conf_360,
         shape_dict=best_shape_result
     )
 
-        # 6. Bangun respons terstruktur
-        response_data: Dict[str, Any] = {
-            "status": "success",
-            "is_egg": True,
-            "total_angles": len(uploaded_files),
-            "inspection_summary": {
-                "dominant_defect": dominant_defect,
-                "confidence": round(final_conf, 4),
-                "notes": inspection_note,
-                "has_crack": has_crack,
-                "has_dirt": has_dirt
-            },
-            "angles": angles_results,
-            "opencv_geometry_inspection": best_shape_result,
-            "final_grading_decision": {
-                "grade": grading_result["final_grade"],
-                "grade_code": grading_result["grade_code"],
-                "yolo_primary_factor": grading_result["yolo_primary_factor"],
-                "reason": grading_result["reason"],
-                "hardware_sorting_action": grading_result["sorting_action"],
-                "size_info": grading_result["size_info"],
-                "standard_reference": "SNI 3926:2023 (Tabel 1: Kerabang & Bentuk)"
-            }
-        }
     response_data: Dict[str, Any] = {
         "status": "success",
         "is_egg": True,
