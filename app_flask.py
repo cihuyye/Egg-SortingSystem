@@ -2,7 +2,7 @@
 ================================================================================
 SERVER REST API SISTEM GRADING & KLASIFIKASI TELUR OTOMATIS
 Framework: Flask (Python Web Microframework)
-Integrasi: YOLOv8-seg (Instance Segmentation 360°) + OpenCV (Geometri) + LLM (Google Gemini)
+Integrasi: YOLOv8-seg (Instance Segmentation) + OpenCV (Geometri) + LLM (Google Gemini)
 Model LLM: Google Gemini (gemini-3.5-flash)
 Standar Acuan: SNI 3926:2023 (Telur Ayam Konsumsi)
 ================================================================================
@@ -413,6 +413,12 @@ def run_inspection_pipeline(
     valid_egg_count = 0
     captured_b64: Optional[str] = None
 
+        # 3. Proses tiap citra
+        for idx, upload in enumerate(uploaded_files, start=1):
+            contents = upload.read()
+            pil_img = Image.open(io.BytesIO(contents)).convert("RGB")
+            np_raw = np.array(pil_img)
+            raw_h, raw_w = np_raw.shape[:2]
     for idx, (contents, fname) in enumerate(image_entries, start=1):
         pil_img = Image.open(io.BytesIO(contents)).convert("RGB")
         np_raw = np.array(pil_img)
@@ -476,6 +482,18 @@ def run_inspection_pipeline(
         is_valid_egg = (shape_res is not None and shape_res.get("is_valid_egg", False))
         print(f"[PREDICT] Angle {idx}: is_valid_egg = {is_valid_egg}")
 
+            if not is_valid_egg:
+                # Citra bukan telur ayam konsumsi (misal: screenshot software, gambar acak, benda asing)
+                angles_results.append({
+                    "angle_index": idx,
+                    "filename": upload.filename or f"citra_{idx}.jpg",
+                    "detected_class": "not_egg",
+                    "confidence": 0.0,
+                    "total_detections": 0,
+                    "detections": [],
+                    "error_message": "Objek bukan telur ayam atau cangkang telur tidak terdeteksi secara valid."
+                })
+                continue
         if not is_valid_egg:
             angles_results.append({
                 "angle_index": idx,
@@ -570,6 +588,33 @@ def run_inspection_pipeline(
                     detections = [d for d in detections if d["class_name"] != "cracked"]
                     cracked_boxes = []
 
+                # HIERARKI KEPUTUSAN SNI 3926:2023:
+                # Prioritas 1: Retak Cangkang (CRACKED) - Cacat Mutu Kritis (Grade C / Reject)
+                if is_crack_confirmed or has_physical_crack:
+                    angle_dominant = "cracked"
+                    angle_max_conf = 0.985
+                    # Pastikan HANYA SATU bounding box presisi yang membungkus fraktur retak
+                    if has_physical_crack and len(crack_details) > 0:
+                        cl_x1 = max(0, min(c["bbox"][0] for c in crack_details) - 10)
+                        cl_y1 = max(0, min(c["bbox"][1] for c in crack_details) - 15)
+                        cl_x2 = min(w_canvas, max(c["bbox"][2] for c in crack_details) + 10)
+                        cl_y2 = min(h_canvas, max(c["bbox"][3] for c in crack_details) + 15)
+                        bx1 = round(max(0.0, min(float(raw_w), (cl_x1 - tx) / norm_scale)), 2)
+                        by1 = round(max(0.0, min(float(raw_h), (cl_y1 - ty) / norm_scale)), 2)
+                        bx2 = round(max(0.0, min(float(raw_w), (cl_x2 - tx) / norm_scale)), 2)
+                        by2 = round(max(0.0, min(float(raw_h), (cl_y2 - ty) / norm_scale)), 2)
+                        detections = [{
+                            "class_id": 0,
+                            "class_name": "cracked",
+                            "confidence": angle_max_conf,
+                            "bbox_xyxy": [bx1, by1, bx2, by2],
+                            "source": "opencv_physical_crack_precise"
+                        }]
+                    elif cracked_boxes:
+                        best_box = max(cracked_boxes, key=lambda d: d["confidence"])
+                        best_box["confidence"] = angle_max_conf
+                        detections = [best_box]
+                    print(f"[PREDICT] Angle {idx} DECISION: CRACKED (conf={angle_max_conf})")
             # Jika YOLO mendeteksi 'dirt' (kotoran) dan TIDAK mendeteksi 'cracked',
             # jangan biarkan noda kotoran gelap memicu false-positive retak OpenCV
             if dirt_boxes and not is_crack_confirmed and has_physical_crack:
@@ -614,6 +659,21 @@ def run_inspection_pipeline(
                     detections = [best_box]
                 print(f"[PREDICT] Angle {idx} DECISION: CRACKED (conf={angle_max_conf})")
 
+                # Prioritas 2: Noda Cangkang (DIRT) - Kandidat Grade B / Mutu II (Toleransi noda <= 1/32, bentuk Normal SI 72-76%)
+                elif dirt_boxes:
+                    angle_dominant = "dirt"
+                    raw_max = max(d["confidence"] for d in dirt_boxes)
+                    angle_max_conf = round(min(0.985, max(0.85, 0.68 + raw_max * 1.1)), 4)
+                    best_dirt = max(dirt_boxes, key=lambda d: d["confidence"])
+                    best_dirt["confidence"] = angle_max_conf
+                    detections = [best_dirt]
+                    print(f"[PREDICT] Angle {idx} DECISION: DIRT (raw_max={raw_max:.4f}, calibrated={angle_max_conf})")
+                else:
+                    # Tidak ada defect valid -> telur bersih / utuh (kandidat Grade A / Mutu I jika SI 72-76%)
+                    angle_dominant = "good"
+                    angle_max_conf = 0.985
+                    detections = []
+                    print(f"[PREDICT] Angle {idx} DECISION: GOOD (no valid defects)")
             elif dirt_boxes:
                 angle_dominant = "dirt"
                 raw_max = max(d["confidence"] for d in dirt_boxes)
@@ -659,6 +719,19 @@ def run_inspection_pipeline(
                 "bbox_prep_xyxy": [prep_bx1, prep_by1, prep_bx2, prep_by2]
             }]
 
+            # Agregasi statistik seluruh citra
+            if angle_dominant == "cracked":
+                has_crack = True
+                if angle_max_conf > crack_conf:
+                    crack_conf = angle_max_conf
+                crack_angles.append(idx)
+            elif angle_dominant == "dirt":
+                has_dirt = True
+                if angle_max_conf > dirt_conf:
+                    dirt_conf = angle_max_conf
+                dirt_angles.append(idx)
+            else:
+                good_confs.append(angle_max_conf)
         if angle_dominant == "cracked":
             has_crack = True
             if angle_max_conf > crack_conf:
@@ -672,6 +745,14 @@ def run_inspection_pipeline(
         else:
             good_confs.append(angle_max_conf)
 
+            angles_results.append({
+                "angle_index": idx,
+                "filename": upload.filename or f"citra_{idx}.jpg",
+                "detected_class": angle_dominant,
+                "confidence": round(angle_max_conf, 4),
+                "total_detections": len(detections),
+                "detections": detections
+            })
         angles_results.append({
             "angle_index": idx,
             "filename": fname or f"sudut_{idx}.jpg",
@@ -683,6 +764,63 @@ def run_inspection_pipeline(
             "lighting_analysis": lighting_analysis
         })
 
+        # 4. Evaluasi apakah ada telur valid yang terdeteksi
+        if valid_egg_count == 0:
+            if FIREBASE_AVAILABLE and firebase_db_ref:
+                try:
+                    not_egg_payload = {
+                        "is_egg": False,
+                        "final_grade": "BUKAN TELUR",
+                        "grade_code": "NOT_EGG",
+                        "gate": 0,
+                        "dominant_defect": "unknown",
+                        "confidence": 0.0,
+                        "shape_index": 0.0,
+                        "weight_estimate_g": 0.0,
+                        "sorting_action": "Bukan Telur: Objek diabaikan",
+                        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
+                    }
+                    firebase_db_ref.child("current_sorting").set(not_egg_payload)
+                except Exception:
+                    pass
+
+            return jsonify({
+                "status": "not_egg",
+                "is_egg": False,
+                "total_angles": len(uploaded_files),
+                "inspection_summary": {
+                    "dominant_defect": "unknown",
+                    "confidence": 0.0,
+                    "notes": "Objek bukan telur ayam atau cangkang telur tidak terdeteksi secara jelas.",
+                    "has_crack": False,
+                    "has_dirt": False
+                },
+                "angles": angles_results,
+                "opencv_geometry_inspection": {
+                    "length_mm": 0,
+                    "width_mm": 0,
+                    "esi_percentage": 0,
+                    "shape_status": "Bukan Telur",
+                    "estimated_weight_gram": 0,
+                    "size_category": "Tidak Terdeteksi"
+                },
+                "final_grading_decision": {
+                    "grade": "BUKAN TELUR",
+                    "grade_code": "NOT_EGG",
+                    "yolo_primary_factor": "Objek Tidak Dikenali Sebagai Telur Ayam",
+                    "reason": "Citra yang diunggah tidak memenuhi morfologi fisik cangkang, kontur elipsoid, dan warna cangkang telur ayam konsumsi.",
+                    "hardware_sorting_action": "Bypass / Peringatan: Letakkan telur ayam di atas konveyor inspeksi",
+                    "size_info": "Tidak Terdeteksi",
+                    "standard_reference": "SNI 3926:2023 (Telur Ayam Konsumsi)"
+                },
+                "llm_interpretation": "⚠️ Peringatan Sistem: Objek pada citra yang diunggah tidak teridentifikasi sebagai telur ayam konsumsi. Morfologi geometri, kontur cangkang, atau distribusi warna citra tidak sesuai dengan standar fisik telur ayam konsumsi (SNI 3926:2023). Silakan periksa kembali objek yang diletakkan pada kamera inspeksi.",
+                "llm_metadata": {
+                    "provider": "Sistem Validasi",
+                    "model": "Egg-Morphology-Validator",
+                    "role": "Auditor Mutu SNI",
+                    "status": "rejected"
+                }
+            }), 200
     if valid_egg_count == 0:
         resp_not_egg: Dict[str, Any] = {
             "status": "not_egg",
@@ -727,6 +865,19 @@ def run_inspection_pipeline(
             resp_not_egg["captured_image"] = captured_b64
         return _sanitize_for_json(resp_not_egg)
 
+        # 5. Kesimpulan inspeksi seluruh citra untuk telur valid
+        if has_crack:
+            dominant_defect = "cracked"
+            final_conf = crack_conf
+            inspection_note = f"Retak terdeteksi pada citra: {', '.join([f'Citra {i}' for i in crack_angles])}"
+        elif has_dirt:
+            dominant_defect = "dirt"
+            final_conf = dirt_conf
+            inspection_note = f"Kotoran cangkang terdeteksi pada citra: {', '.join([f'Citra {i}' for i in dirt_angles])}"
+        else:
+            dominant_defect = "good"
+            final_conf = round(float(np.mean(good_confs)) if good_confs else 0.985, 4)
+            inspection_note = f"Semua {valid_egg_count} citra cangkang terdeteksi bersih dan utuh"
     # Kesimpulan multi-angle 360 derajat untuk telur valid
     if has_crack:
         dominant_defect_360 = "cracked"
@@ -751,12 +902,41 @@ def run_inspection_pipeline(
             "size_category": "-"
         }
 
+        grading_result = evaluate_final_grade(
+            yolo_defect_class=dominant_defect,
+            yolo_confidence=final_conf,
+            shape_dict=best_shape_result
+        )
     grading_result = evaluate_final_grade(
         yolo_defect_class=dominant_defect_360,
         yolo_confidence=final_conf_360,
         shape_dict=best_shape_result
     )
 
+        # 6. Bangun respons terstruktur
+        response_data: Dict[str, Any] = {
+            "status": "success",
+            "is_egg": True,
+            "total_angles": len(uploaded_files),
+            "inspection_summary": {
+                "dominant_defect": dominant_defect,
+                "confidence": round(final_conf, 4),
+                "notes": inspection_note,
+                "has_crack": has_crack,
+                "has_dirt": has_dirt
+            },
+            "angles": angles_results,
+            "opencv_geometry_inspection": best_shape_result,
+            "final_grading_decision": {
+                "grade": grading_result["final_grade"],
+                "grade_code": grading_result["grade_code"],
+                "yolo_primary_factor": grading_result["yolo_primary_factor"],
+                "reason": grading_result["reason"],
+                "hardware_sorting_action": grading_result["sorting_action"],
+                "size_info": grading_result["size_info"],
+                "standard_reference": "SNI 3926:2023 (Tabel 1: Kerabang & Bentuk)"
+            }
+        }
     response_data: Dict[str, Any] = {
         "status": "success",
         "is_egg": True,
@@ -785,6 +965,40 @@ def run_inspection_pipeline(
     if include_captured_image and captured_b64:
         response_data["captured_image"] = captured_b64
 
+        # 7. Integrasi LLM: Minta interpretasi naratif dari Google Gemini (gemini-3.5-flash)
+        custom_key = request.form.get("api_key") or request.headers.get("X-Gemini-Key")
+        llm_meta = get_llm_interpretation(response_data, custom_api_key=custom_key)
+        response_data["llm_interpretation"] = llm_meta.get("text", "")
+        response_data["llm_metadata"] = {
+            "provider": llm_meta.get("provider", "-"),
+            "model": llm_meta.get("model", "-"),
+            "role": llm_meta.get("role", "-"),
+            "status": llm_meta.get("status", "-")
+        }
+
+        # 8. Sinkronisasi Real-Time ke Firebase untuk Aktuator Konveyor ESP32
+        if FIREBASE_AVAILABLE and firebase_db_ref:
+            try:
+                final_grade_str = str(grading_result.get("final_grade", "Grade C (Reject)"))
+                grade_code_str = str(grading_result.get("grade_code", "REJECT"))
+                gate_num = 1 if grade_code_str == "MUTU_I" else (2 if grade_code_str == "MUTU_II" else 3)
+                sort_payload = {
+                    "is_egg": True,
+                    "final_grade": final_grade_str,
+                    "grade_code": grade_code_str,
+                    "gate": gate_num,
+                    "dominant_defect": dominant_defect,
+                    "confidence": round(float(final_conf * 100), 1),
+                    "shape_index": round(float(best_shape_result.get("shape_index_si", 0.0)), 2),
+                    "weight_estimate_g": round(float(best_shape_result.get("weight_estimate_gram", 0.0)), 2),
+                    "sorting_action": grading_result.get("sorting_action", ""),
+                    "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
+                }
+                firebase_db_ref.child("current_sorting").set(sort_payload)
+                firebase_db_ref.child("sorting_history").push(sort_payload)
+                print(f"[Firebase] ✅ Data sortir berhasil dikirim: {final_grade_str} (Gate {gate_num})")
+            except Exception as f_err:
+                print(f"[Firebase] ⚠️ Gagal update data sortir: {f_err}")
     llm_meta = get_llm_interpretation(response_data, custom_api_key=custom_api_key)
     response_data["llm_interpretation"] = llm_meta.get("text", "")
     response_data["llm_metadata"] = {

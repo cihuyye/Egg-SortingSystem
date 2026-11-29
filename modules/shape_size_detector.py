@@ -189,11 +189,11 @@ def measure_egg_shape_and_size(image_np: np.ndarray, base_px_to_mm: float = 0.13
     if 72.0 <= si <= 76.0:
         shape_status = "Normal (72-76%)"
     elif 76.0 < si <= 80.0:
-        shape_status = "Agak Bulat (76-80%)"
+        shape_status = "Abnormal / Agak Bulat (76-80%)"
     elif si > 80.0:
-        shape_status = "Bulat (> 80%)"
+        shape_status = "Abnormal / Bulat (> 80%)"
     else:
-        shape_status = "Lonjong (< 72%)"
+        shape_status = "Abnormal / Lonjong (< 72%)"
 
     # Estimasi volume elipsoid: V = (PI / 6) * L * W^2 (cm^3)
     # Massa jenis rata-rata telur segar ~ 1.035 g/cm^3
@@ -206,15 +206,13 @@ def measure_egg_shape_and_size(image_np: np.ndarray, base_px_to_mm: float = 0.13
     if not (26.0 <= weight_gram <= 88.0):
         return None
 
-    # Klasifikasi Bobot SNI 3926:2023 Pasal 4.2
+    # Klasifikasi Bobot SNI 3926:2023 Pasal 4.2 (3 Kategori Resmi)
     if weight_gram < 50.0:
         size_category = "Kecil (< 50g)"
     elif 50.0 <= weight_gram <= 60.0:
         size_category = "Sedang (50g - 60g)"
-    elif 60.0 < weight_gram <= 65.0:
-        size_category = "Besar (60g - 65g)"
     else:
-        size_category = "Ekstra Besar (> 65g)"
+        size_category = "Besar (> 60g)"
 
     # Petakan kembali elips ke koordinat citra asli
     orig_ellipse = (

@@ -6,7 +6,7 @@ Model: Google Gemini (gemini-3.5-flash)
 SDK: google-genai (resmi, menggantikan google-generativeai yang deprecated)
 ================================================================================
 
-Modul ini menghubungkan hasil inspeksi fisik cangkang (YOLOv8 360°) dan pengukuran
+Modul ini menghubungkan hasil inspeksi fisik cangkang (YOLOv8-seg) dan pengukuran
 geometri/bobot (OpenCV) ke Google Gemini API.
 
 Fitur Unggulan:
@@ -68,7 +68,7 @@ MAX_CHAT_HISTORY_TURNS = 10
 SYSTEM_PROMPT = """Kamu adalah seorang **Auditor Mutu & Ahli Standardisasi Telur Ayam Konsumsi** yang bertugas pada lini sortir otomatis berbasis **SNI 3926:2023** (Telur Ayam Konsumsi - Mutu dan Penanganan).
 
 **PERAN & TUGAS UTAMA:**
-1. Menerima data hasil inspeksi otomatis computer vision (YOLOv8 deteksi cangkang 360° dan OpenCV geometri dimensi/bentuk/bobot).
+1. Menerima data hasil inspeksi otomatis computer vision (YOLOv8-seg deteksi cangkang dan OpenCV geometri dimensi/bentuk/bobot).
 2. Menyusun **interpretasi naratif komprehensif** dan melayani pertanyaan atau prompt manual dari pengguna / operator melalui antarmuka **Chatbot Interaktif** dalam Bahasa Indonesia.
 
 **ATURAN ANTI-HALUSINASI (WAJIB DIPATUHI MUTLAK):**
@@ -81,10 +81,10 @@ SYSTEM_PROMPT = """Kamu adalah seorang **Auditor Mutu & Ahli Standardisasi Telur
 **BATASAN KETAT & PERINGATAN (GUARDRAILS WAJIB DIPATUHI):**
 1. **BATAS LINGKUP & PERINGATAN OUT-OF-CONTEXT:**
    Sistem ini HANYA melayani topik terkait:
-   - Kondisi fisik kerabang/cangkang telur ayam (retak/cracked, kotoran/dirt, utuh bersih/good).
-   - Pengukuran geometri dimensi (panjang, lebar), estimasi bobot, dan Egg Shape Index (ESI SNI 72–76%).
-   - Klasifikasi Grade Mutu (Mutu I / Grade A, Mutu II / Grade B, Mutu III / Reject) serta justifikasi klausul SNI 3926:2023.
-   - Rekomendasi penanganan aktuator konveyor, sanitasi, dan keamanan konsumsi pangan hewani.
+   - Kondisi fisik kerabang/cangkang telur ayam (retak/cracked, noda kotoran/dirt, utuh bersih/good).
+   - Pengukuran geometri dimensi (panjang, lebar), estimasi bobot (Pasal 4.2 SNI: Kecil <50g, Sedang 50-60g, Besar >60g), dan Egg Shape Index (Normal SNI 72–76% untuk Mutu I & II; Abnormal <72% atau >76% adalah Mutu III SNI).
+   - Klasifikasi Grade Sistem 3-Jalur berbasis SNI 3926:2023: **Grade A (Mutu I)**, **Grade B (Mutu II)**, dan **Grade C (Reject)** — pada proyek ini kategori Mutu III SNI beserta telur retak/rusak digabung masuk ke jalur **Grade C (Reject)**.
+   - Rekomendasi penanganan aktuator konveyor, sanitasi, pelabelan (Pasal 9), penyimpanan (Pasal 10: maks 30°C, RH maks 90%), dan keamanan pangan.
 
    JIKA PENGGUNA MEMBERIKAN PROMPT MANUAL DI LUAR TOPIK DI ATAS (misal: pemrograman/coding, matematika umum, politik, hiburan, resep masakan umum di luar telur, cerita, obrolan santai di luar topik telur, dll):
    KAMU WAJIB MEMBERIKAN PERINGATAN EKSPLISIT.
@@ -162,9 +162,9 @@ def get_out_of_context_warning_response() -> Dict[str, Any]:
         "⚠️ **PERINGATAN: TOPIK DI LUAR KONTEKS SISTEM!**\n\n"
         "Prompt atau pertanyaan Anda terdeteksi tidak relevan dengan sistem sortir mutu telur konsumsi.\n\n"
         "**Batasan Topik yang Diperbolehkan:**\n"
-        "• 🔍 **Cacat Cangkang**: Evaluasi retak (cracked), noda kotoran (dirt), dan kebersihan cangkang 360°\n"
+        "• 🔍 **Cacat Cangkang**: Evaluasi retak (cracked), noda kotoran (dirt), dan kebersihan cangkang\n"
         "• 📐 **Geometri & Bobot**: Dimensi panjang/lebar, berat gram, dan Egg Shape Index (ESI ideal 72–76%)\n"
-        "• 📋 **Regulasi SNI**: Klausul SNI 3926:2023, justifikasi penetapan Mutu I, II, atau III (Reject)\n"
+        "• 📋 **Regulasi SNI**: Klausul SNI 3926:2023, justifikasi penetapan Grade A (Mutu I), Grade B (Mutu II), atau Grade C (Reject)\n"
         "• ⚙️ **Operasional**: Rekomendasi aktuator servo jalur konveyor dan keamanan pangan konsumsi\n\n"
         "*Silakan masukkan instruksi manual atau pertanyaan yang berkaitan dengan parameter di atas.*"
     )
@@ -239,7 +239,7 @@ def build_inspection_prompt(inspection_data: Dict[str, Any]) -> str:
     Menyusun prompt data inspeksi yang terstruktur rapi untuk dianalisis LLM.
     [OPTIMASI #2] Dilengkapi grounding instruction eksplisit.
     """
-    summary = inspection_data.get("summary_360", {})
+    summary = inspection_data.get("inspection_summary", {})
     geometry = inspection_data.get("opencv_geometry_inspection", {})
     grading = inspection_data.get("final_grading_decision", {})
     total_angles = inspection_data.get("total_angles", 1)
@@ -247,13 +247,13 @@ def build_inspection_prompt(inspection_data: Dict[str, Any]) -> str:
     prompt = f"""Tolong susun interpretasi naratif audit mutu telur berikut berdasarkan standar SNI 3926:2023:
 
 [DATA HASIL INSPEKSI COMPUTER VISION]
-1. CANGKANG LUAR (YOLOv8 360° Inspection):
-   - Total Sudut Diperiksa: {total_angles} sudut pandang
+1. CANGKANG LUAR (YOLOv8-seg Inspection):
+   - Total Citra Diperiksa: {total_angles} citra
    - Kesimpulan Dominan: {summary.get('dominant_defect', 'good').upper()}
    - Keyakinan Deteksi: {summary.get('confidence', 1.0) * 100:.1f}%
    - Cacat Retak: {'DITEMUKAN RETAK' if summary.get('has_crack') else 'Bebas Retak (Utuh)'}
    - Cacat Kotoran: {'DITEMUKAN NODA KOTORAN' if summary.get('has_dirt') else 'Bersih'}
-   - Rincian Sudut: {summary.get('notes', '-')}
+   - Rincian Inspeksi: {summary.get('notes', '-')}
 
 2. GEOMETRI & BOBOT (OpenCV Measurement):
    - Dimensi: Panjang {geometry.get('length_mm', 0)} mm, Lebar {geometry.get('width_mm', 0)} mm
@@ -262,7 +262,7 @@ def build_inspection_prompt(inspection_data: Dict[str, Any]) -> str:
    - Kategori Ukuran SNI: {geometry.get('size_category', 'Sedang')}
 
 3. KEPUTUSAN KUALITAS AKHIR (SNI 3926:2023 Decision Engine):
-   - Grade Mutu: {grading.get('grade', 'Mutu I (Grade A)')}
+   - Grade Mutu: {grading.get('grade', 'Grade A (Mutu I)')}
    - Kode Grade: {grading.get('grade_code', 'MUTU_I')}
    - Faktor Utama: {grading.get('yolo_primary_factor', '-')}
    - Alasan Sistem: {grading.get('reason', '-')}
@@ -291,12 +291,12 @@ def validate_grade_consistency(llm_output: str, actual_grade: str) -> Tuple[str,
 
     # Tentukan grade code yang seharusnya
     grade_lower = actual_grade.lower()
-    if "mutu i" in grade_lower or "grade a" in grade_lower:
-        conflicting = ["mutu ii", "mutu iii", "grade b", "grade c", "reject", "mutu 2", "mutu 3"]
+    if "mutu iii" in grade_lower or "grade c" in grade_lower or "reject" in grade_lower or "afkir" in grade_lower:
+        conflicting = ["mutu i ", "mutu i)", "mutu ii", "grade a", "grade b", "mutu 1", "mutu 2"]
     elif "mutu ii" in grade_lower or "grade b" in grade_lower:
-        conflicting = ["mutu i ", "mutu iii", "grade a", "grade c", "reject", "mutu 1 ", "mutu 3"]
-    elif "mutu iii" in grade_lower or "reject" in grade_lower or "grade c" in grade_lower:
-        conflicting = ["mutu i ", "mutu ii", "grade a", "grade b", "mutu 1 ", "mutu 2"]
+        conflicting = ["mutu i ", "mutu i)", "grade a", "grade c", "reject", "mutu 1 ", "mutu 3"]
+    elif "mutu i" in grade_lower or "grade a" in grade_lower:
+        conflicting = ["mutu ii", "mutu iii", "grade b", "grade c", "reject", "mutu 2", "mutu 3"]
     else:
         return llm_output, False
 
@@ -344,7 +344,7 @@ def safety_post_filter(llm_output: str, inspection_data: Optional[Dict] = None) 
         return llm_output
 
     output_lower = llm_output.lower()
-    summary = inspection_data.get("summary_360", {})
+    summary = inspection_data.get("inspection_summary", {})
     has_crack = summary.get("has_crack", False)
 
     # Jika telur retak tapi LLM bilang aman dimakan tanpa syarat
@@ -484,7 +484,7 @@ def get_llm_interpretation(
 
     # Fallback offline terstruktur jika GEMINI_API_KEY belum disetel
     grading = inspection_data.get("final_grading_decision", {})
-    grade = grading.get("grade", "Mutu I (Grade A)")
+    grade = grading.get("grade", "Grade A (Mutu I)")
     reason = grading.get("reason", "Cangkang utuh dan bersih")
     action = grading.get("hardware_sorting_action", "Kemas ke wadah standar")
     shape = inspection_data.get("opencv_geometry_inspection", {})
@@ -532,14 +532,14 @@ def chat_with_gemini(
     context_str = ""
     actual_grade = ""
     if inspection_context:
-        summary = inspection_context.get("summary_360", {})
+        summary = inspection_context.get("inspection_summary", {})
         grading = inspection_context.get("final_grading_decision", {})
         geo = inspection_context.get("opencv_geometry_inspection", {})
         actual_grade = grading.get("grade", "")
         context_str = (
             f"[DATA TELUR SAAT INI YANG SEDANG DIINSPEKSI]\n"
             f"- Vonis Grade Akhir: {grading.get('grade', 'Belum dianalisis')}\n"
-            f"- Cacat Cangkang (YOLO 360°): {summary.get('dominant_defect', 'unknown').upper()} "
+            f"- Cacat Cangkang (YOLOv8-seg): {summary.get('dominant_defect', 'unknown').upper()} "
             f"(Confidence: {summary.get('confidence', 1.0) * 100:.1f}%, Catatan: {summary.get('notes', '-')})\n"
             f"- Dimensi & Bentuk (OpenCV): {geo.get('length_mm', 0)}x{geo.get('width_mm', 0)} mm, "
             f"Shape Index (ESI): {geo.get('esi_percentage', 0)}% ({geo.get('shape_status', '-')})\n"
@@ -649,11 +649,11 @@ def chat_with_gemini(
 
     if is_about_active_egg and inspection_context:
         grading = inspection_context.get("final_grading_decision", {})
-        grade = grading.get("grade", "Mutu I (Grade A)")
+        grade = grading.get("grade", "Grade A (Mutu I)")
         reason = grading.get("reason", "Cangkang utuh dan bersih")
         action = grading.get("hardware_sorting_action", "Kemas ke wadah standar")
         geo = inspection_context.get("opencv_geometry_inspection", {})
-        summary = inspection_context.get("summary_360", {})
+        summary = inspection_context.get("inspection_summary", {})
 
         reply = (
             f"Data hasil inspeksi telur aktif saat ini:\n\n"
@@ -672,13 +672,13 @@ def chat_with_gemini(
             "provider": "Local Fallback"
         }
 
-    # A. Pertanyaan Cacat Kerabang Retak / Pecah / Mutu III / Reject
+    # A. Pertanyaan Cacat Kerabang Retak / Pecah / Grade C / Reject
     if any(k in q_lower for k in ["retak", "crack", "pecah", "bocor", "mutu iii", "mutu 3", "grade c", "reject", "afkir"]):
         reply = (
-            "Berdasarkan standar **SNI 3926:2023 Tabel 1** (Syarat Mutu Kerabang Telur Konsumsi):\n\n"
-            "• **Vonis Mutu**: Telur dengan cangkang retak (baik retak rambut / *hairline crack* maupun retak pecah terbuka) secara otomatis masuk kategori **Mutu III (Reject / Afkir)**.\n"
-            "• **Bahaya & Keamanan Pangan**: Retakan merusak lapisan kutikula (*cuticle layer*) alami kerabang, sehingga bakteri patogen seperti *Salmonella spp.* dapat dengan cepat masuk mencemari putih dan kuning telur.\n"
-            "• **Rekomendasi Penanganan**: Dilarang diperjualbelikan sebagai telur segar konsumsi meja. Sistem aktuator konveyor (pneumatik/servo) akan segera mengaktifkan pintu reject untuk memisahkan telur ke wadah karantina afkir."
+            "Berdasarkan standar **SNI 3926:2023 Tabel 1** dan pemetaan 3-jalur pada sistem ini:\n\n"
+            "• **Status SNI Asli**: Dalam SNI 3926:2023 Tabel 1, **Mutu I, II, dan III seluruhnya mensyaratkan kerabang Utuh**. Telur retak/pecah (`tidak utuh`) tidak memenuhi syarat mutu (Afkir/Reject). Sementara **Mutu III SNI** berlaku untuk kerabang utuh dengan bentuk abnormal (SI < 72% atau > 76%) atau banyak noda (maks. 1/16 tanpa kotoran).\n"
+            "• **Pemetaan Proyek Ini (Grade C / Reject)**: Di sistem ini tidak dipisahkan jalur Mutu III tersendiri, sehingga telur **retak** maupun telur berkategori **Mutu III SNI** (noda > 1/32 atau SI di luar 72%–76%) dialihkan ke **Grade C (Reject)**.\n"
+            "• **Bahaya Pangan & Aksi Aktuator**: Retakan merusak lapisan kutikula pelindung sehingga rawan cemaran *Salmonella spp.* Gate 3 / Reject Ejector langsung memisahkan telur ke wadah Grade C (Reject)."
         )
         return {
             "status": "offline_fallback",
@@ -688,13 +688,13 @@ def chat_with_gemini(
             "provider": "Local Fallback"
         }
 
-    # B. Pertanyaan Noda Kotoran Cangkang / Mutu II
+    # B. Pertanyaan Noda Kotoran Cangkang / Grade B / Mutu II
     if any(k in q_lower for k in ["kotor", "dirt", "noda", "feses", "bintik", "mutu ii", "mutu 2", "grade b"]):
         reply = (
-            "Berdasarkan standar **SNI 3926:2023 Tabel 1** (Kebersihan Kerabang Telur):\n\n"
-            "• **Toleransi Mutu II (Grade B)**: Kerabang utuh dan diperbolehkan memiliki sedikit noda kotoran ringan dengan luas maksimal **≤ 1/32 (≤ 3.125%)** dari total luas permukaan cangkang.\n"
-            "• **Ambang Batas Reject (Mutu III)**: Jika luas noda kotoran feses/darah melebihi **> 1/16 (> 6.25%)**, telur wajib dialihkan ke Mutu III (Reject).\n"
-            "• **Pemanfaatan & Distribusi**: Telur Mutu II dialihkan oleh aktuator Gate 2 sebagai bahan baku industri pangan olahan (seperti bakery, mie, kue) dengan perputaran stok cepat."
+            "Berdasarkan standar **SNI 3926:2023 Tabel 1** (Kebersihan & Bentuk Kerabang):\n\n"
+            "• **Grade B / Mutu II**: Kerabang wajib **utuh**, bentuk **Normal (SI 72% – 76%)**, dan diperbolehkan memiliki **sedikit noda** maksimal **1/32 (≤ 3,125%)** luas permukaan kerabang serta **tidak ditemukan kotoran** (Lampiran A.1.1.4.5).\n"
+            "• **Noda > 1/32 (Masuk Grade C / Reject)**: Di SNI, noda maks **1/16 (6,25%)** tanpa kotoran termasuk *Mutu III*, sedangkan > 1/16 atau ada kotoran di luar syarat mutu. Pada sistem 3-jalur ini, keduanya diarahkan ke **Grade C (Reject)**.\n"
+            "• **Aksi Aktuator**: Telur Grade B (Mutu II) diarahkan melalui **Gate 2** dan disarankan dibersihkan secara kering (*dry wiping*) tanpa dicuci air."
         )
         return {
             "status": "offline_fallback",
@@ -704,14 +704,14 @@ def chat_with_gemini(
             "provider": "Local Fallback"
         }
 
-    # C. Pertanyaan Mutu I / Grade A (Prima & Bersih)
+    # C. Pertanyaan Grade A / Mutu I (Prima & Bersih)
     if any(k in q_lower for k in ["mutu i", "mutu 1", "grade a", "super", "prima", "segar"]):
         reply = (
-            "Berdasarkan standar **SNI 3926:2023** (Kriteria Mutu I / Grade A):\n\n"
-            "1. **Kerabang**: Wajib utuh, halus, bebas dari retakan, dan bersih total dari noda kotoran atau feses (YOLOv8: *good*).\n"
-            "2. **Indeks Bentuk (ESI)**: Berada dalam rentang proporsional ideal **72% – 76%**.\n"
-            "3. **Bobot & Ukuran**: Memenuhi pengelompokan bobot SNI Tabel 2 (Kecil, Sedang, Besar, Ekstra Besar).\n\n"
-            "Telur Mutu I adalah grade tertinggi dan dikemas langsung ke wadah ritel resmi berlabel untuk konsumsi segar."
+            "Berdasarkan standar **SNI 3926:2023** (Kriteria **Grade A / Mutu I**):\n\n"
+            "1. **Kerabang**: Wajib utuh, halus, tebal, dan **bersih** dari noda maupun kotoran (YOLOv8: *good*).\n"
+            "2. **Indeks Bentuk (SI/ESI)**: Wajib **Normal** pada rentang **72% – 76%**.\n"
+            "3. **Bobot & Ukuran (Pasal 4.2)**: Dikelompokkan menjadi Kecil (< 50 g), Sedang (50–60 g), dan Besar (> 60 g).\n\n"
+            "Telur Grade A (Mutu I) dialihkan melalui **Gate 1** dan dikemas sesuai Pasal 8–9 SNI 3926:2023."
         )
         return {
             "status": "offline_fallback",
@@ -724,11 +724,10 @@ def chat_with_gemini(
     # D. Pertanyaan Bentuk / Egg Shape Index (ESI)
     if any(k in q_lower for k in ["shape", "bentuk", "esi", "indeks bentuk", "lonjong", "bulat"]):
         reply = (
-            "Berdasarkan standar **SNI 3926:2023 Tabel 1** (Bentuk Telur Konsumsi):\n\n"
-            "• **Bentuk Normal / Ideal**: Egg Shape Index (ESI) antara **72% – 76%** (rumus: Lebar ÷ Panjang × 100%).\n"
-            "• **Bentuk Agak Lonjong**: ESI < 72% (telur lebih memanjang).\n"
-            "• **Bentuk Agak Bulat**: ESI > 76% (telur cenderung membulat).\n\n"
-            "Telur dengan ESI di luar rentang 72%–76% tidak dapat masuk Mutu I dan dialihkan ke **Mutu II (Grade B)** karena berisiko mudah pecah saat dikemas dalam baki (*egg tray*) standar."
+            "Berdasarkan standar **SNI 3926:2023 Tabel 1 & Lampiran A.1.1.3.1** (Bentuk Telur):\n\n"
+            "• **Bentuk Normal**: Egg Shape Index (SI = Lebar ÷ Panjang × 100%) antara **72% – 76%**. Syarat **Normal** ini berlaku untuk **Mutu I (Grade A) dan Mutu II (Grade B)**.\n"
+            "• **Bentuk Abnormal**: Nilai SI **< 72%** (terlalu lonjong) atau **> 76%** (terlalu bulat). Menurut Tabel 1 SNI, bentuk abnormal masuk **Mutu III**.\n\n"
+            "Karena pada proyek ini kategori Mutu III SNI digabung ke jalur **Grade C (Reject)**, telur dengan SI < 72% atau > 76% otomatis diarahkan ke **Grade C (Reject)**."
         )
         return {
             "status": "offline_fallback",
@@ -739,14 +738,13 @@ def chat_with_gemini(
         }
 
     # E. Pertanyaan Bobot / Berat / Ukuran Telur
-    if any(k in q_lower for k in ["berat", "bobot", "gram", "kategori ukuran", "tabel 2"]):
+    if any(k in q_lower for k in ["berat", "bobot", "gram", "kategori ukuran", "pasal 4"]):
         reply = (
-            "Berdasarkan **SNI 3926:2023 Tabel 2** (Klasifikasi Bobot Telur Ayam Konsumsi):\n\n"
-            "• **Sangat Besar (Jumbo)**: Bobot > 60 gram per butir\n"
-            "• **Besar**: Bobot 55 – 60 gram per butir\n"
-            "• **Sedang**: Bobot 50 – 54.9 gram per butir\n"
-            "• **Kecil**: Bobot < 50 gram per butir\n\n"
-            "Sistem ini menggunakan estimasi geometri OpenCV (panjang × lebar) untuk mengestimasi bobot gram secara otomatis di atas konveyor."
+            "Berdasarkan **SNI 3926:2023 Pasal 4.2** (Klasifikasi Bobot Telur Ayam Konsumsi — 3 Kategori Resmi):\n\n"
+            "• **Kecil**: Bobot **< 50 gram** per butir\n"
+            "• **Sedang**: Bobot **50 gram sampai dengan 60 gram** per butir\n"
+            "• **Besar**: Bobot **> 60 gram** per butir\n\n"
+            "*(Catatan: Tabel 2 pada SNI 3926:2023 mengatur mutu mikrobiologi, bukan bobot.)* Sistem ini menggunakan estimasi geometri OpenCV (pendekatan volume elipsoid) untuk mengestimasi bobot secara otomatis."
         )
         return {
             "status": "offline_fallback",
@@ -759,9 +757,9 @@ def chat_with_gemini(
     # F. Pertanyaan Pencucian / Sanitasi / Penyimpanan
     if any(k in q_lower for k in ["cuci", "pencucian", "simpan", "penyimpanan", "salmonella", "bakteri", "sanitasi"]):
         reply = (
-            "Berdasarkan **SNI 3926:2023 Pasal 9 & 10** (Penanganan & Penyimpanan Telur):\n\n"
-            "• **Pencucian**: Telur segar **tidak boleh dicuci dengan air biasa**, karena dapat melarutkan lapisan kutikula pelindung dan mempercepat masuknya bakteri *Salmonella sp.* ke dalam pori kerabang. Jika bernoda, gunakan metode pembersihan kering (*dry wiping*) steril.\n"
-            "• **Penyimpanan**: Simpan telur pada suhu ruang ≤ 30°C dengan kelembaban relatif ≤ 90% (maksimal 14 hari), atau simpan pada suhu dingin 4°C – 10°C untuk masa simpan hingga 30 hari."
+            "Berdasarkan **SNI 3926:2023 Pasal 10** dan praktik keamanan pangan:\n\n"
+            "• **Penyimpanan (Pasal 10 SNI 3926:2023)**: Penyimpanan telur konsumsi dilakukan pada **suhu ruang maksimum 30°C** dengan **kelembaban maksimum 90%**.\n"
+            "• **Penanganan & Sanitasi**: Telur konsumsi segar sebaiknya tidak dicuci dengan air biasa agar lapisan kutikula alami tidak rusak dan bakteri *Salmonella spp.* tidak mudah masuk ke pori kerabang."
         )
         return {
             "status": "offline_fallback",
@@ -774,10 +772,10 @@ def chat_with_gemini(
     # G. Pertanyaan Konveyor / Aktuator Sortir
     if any(k in q_lower for k in ["konveyor", "servo", "aktuator", "piston", "gate", "sortir"]):
         reply = (
-            "Logika aktuator sortir mekanik pada sistem ini:\n\n"
-            "• **Gate 1 (Mutu I / Grade A)**: Mendorong telur utuh bersih ke jalur pengemasan ritel berlabel.\n"
-            "• **Gate 2 (Mutu II / Grade B)**: Mendorong telur bernoda ringan/bentuk non-ideal ke wadah industri olahan.\n"
-            "• **Reject Ejector (Mutu III)**: Mendorong telur retak (*cracked*) atau noda parah ke wadah afkir karantina."
+            "Logika aktuator sortir mekanik 3-jalur pada sistem ini:\n\n"
+            "• **Gate 1 — Grade A (Mutu I)**: Telur utuh, bersih, dan bentuk Normal (SI 72%–76%).\n"
+            "• **Gate 2 — Grade B (Mutu II)**: Telur utuh dengan sedikit noda ringan (≤ 1/32 permukaan) dan bentuk Normal (SI 72%–76%).\n"
+            "• **Gate 3 / Reject Ejector — Grade C (Reject)**: Telur retak (*cracked*), noda > 1/32, atau bentuk abnormal (kategori Mutu III SNI & afkir)."
         )
         return {
             "status": "offline_fallback",
@@ -790,25 +788,31 @@ def chat_with_gemini(
     # H. Pertanyaan Keamanan Pangan Khusus Telur Aktif
     if inspection_context and any(w in q_lower for w in ["aman", "konsumsi", "makan"]):
         grading = inspection_context.get("final_grading_decision", {})
-        grade = grading.get("grade", "Mutu I (Grade A)")
-        summary = inspection_context.get("summary_360", {})
+        grade = grading.get("grade", "Grade A (Mutu I)")
+        summary = inspection_context.get("inspection_summary", {})
+        g_up = grade.upper()
 
-        if "III" in grade or "reject" in grade.lower() or summary.get("has_crack"):
+        if "REJECT" in g_up or "GRADE C" in g_up or "III" in g_up or summary.get("has_crack"):
+            if summary.get("has_crack"):
+                reply = (
+                    "⚠️ **Peringatan Keamanan Pangan**: Telur dengan cangkang retak masuk **Grade C (Reject)** dan memiliki risiko tinggi "
+                    "terkontaminasi bakteri patogen (*Salmonella spp.*) melalui celah kerabang. "
+                    "Tidak boleh dipasarkan sebagai telur segar konsumsi."
+                )
+            else:
+                reply = (
+                    "⚠️ **Status Grade C (Reject)**: Telur tidak memenuhi syarat Grade A/B (noda melebihi batas atau bentuk abnormal kategori Mutu III SNI) "
+                    "sehingga dialihkan ke jalur **Grade C (Reject)** pada sistem sortir ini."
+                )
+        elif "GRADE B" in g_up or "MUTU II" in g_up:
             reply = (
-                "⚠️ **Peringatan Keamanan Pangan**: Telur dengan cangkang retak (Mutu III) memiliki risiko tinggi "
-                "terkontaminasi bakteri patogen (seperti *Salmonella sp.*) melalui celah kerabang yang pecah. "
-                "Telur ini tidak disarankan untuk dijual segar dan harus dipisahkan dari peredaran konsumsi meja."
-            )
-        elif "II" in grade:
-            reply = (
-                "✅ **Aman Dikonsumsi Bersyarat**: Telur Mutu II umumnya aman dikonsumsi jika cangkangnya masih utuh "
-                "meskipun terdapat sedikit noda kotoran atau bentuknya sedikit lonjong/bulat. Bersihkan cangkang "
-                "dan masak secara matang sebelum dikonsumsi."
+                "✅ **Grade B (Mutu II)**: Telur memiliki kerabang utuh dan bentuk Normal (SI 72%–76%) dengan sedikit noda ringan (≤ 1/32). "
+                "Masih memenuhi syarat SNI 3926:2023 Mutu II; bersihkan secara kering dan simpan di suhu ≤ 30°C."
             )
         else:
             reply = (
-                "✅ **Sangat Aman & Segar**: Telur Mutu I memenuhi seluruh kriteria mutu kerabang utuh, bersih, "
-                "dan segar menurut SNI 3926:2023. Sangat layak dipasarkan sebagai telur konsumsi grade premium."
+                "✅ **Sangat Aman & Segar (Grade A / Mutu I)**: Telur memenuhi syarat kerabang utuh, bersih, "
+                "dan bentuk Normal menurut SNI 3926:2023."
             )
         return {
             "status": "offline_fallback",
@@ -821,10 +825,10 @@ def chat_with_gemini(
     # I. Jawaban default jika pertanyaan umum tentang telur belum terpetakan
     reply = (
         "Sebagai **Auditor Mutu AI SNI 3926:2023**, saya dapat membantu menjelaskan:\n"
-        "1. Kriteria mutu kerabang: Mutu I (bebas noda), Mutu II (noda ≤ 1/32), Mutu III (retak/noda > 1/16).\n"
-        "2. Indeks bentuk ESI normal (72% – 76%) dan rumus perhitungannya.\n"
-        "3. Standar bobot telur ayam konsumsi (Tabel 2 SNI).\n"
-        "4. Aspek keamanan pangan dan bahaya cemaran bakteri *Salmonella sp.* pada kerabang retak.\n\n"
+        "1. Kriteria 3 jalur sortir berbasis SNI 3926:2023: **Grade A (Mutu I)**, **Grade B (Mutu II)**, dan **Grade C (Reject)** (mencakup Mutu III SNI & kerabang tidak utuh).\n"
+        "2. Indeks bentuk *Shape Index* Normal (72% – 76%) untuk Mutu I & II, serta Abnormal (<72% atau >76%).\n"
+        "3. Standar 3 kategori bobot telur ayam konsumsi (**Pasal 4.2 SNI**: Kecil < 50g, Sedang 50–60g, Besar > 60g).\n"
+        "4. Ketentuan pelabelan (Pasal 9), penyimpanan (Pasal 10: maks 30°C, RH maks 90%), dan risiko *Salmonella spp.* pada kerabang retak.\n\n"
         "Silakan ajukan pertanyaan spesifik terkait parameter di atas!"
     )
 
