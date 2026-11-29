@@ -131,12 +131,12 @@ def generate_diagram1_portrait():
     # Sub-box 3C: Decision Engine SNI
     draw_card(ax, 15, 45, 70, 17,
               "3C. Decision Engine SNI 3926:2023 (modules/grading_logic.py)",
-              "Hierarki Aturan Keputusan Standar Mutu Telur",
-              ["Retak (cracked) -> Mutu III / Reject (Gate 3)",
-               "Noda kotoran (dirt) -> Mutu II (Gate 2)",
-               "Utuh & bersih (good) -> Mutu I (Gate 1)",
-               "Status ESI: Normal (72-76%), Lonjong (<72%), Bulat (>76%)",
-               "Kategori Bobot: Kecil (<50g), Sedang (50-60g), Besar (>60g)"],
+              "Hierarki Aturan Keputusan Standar Mutu Telur (3 Jalur)",
+              ["Utuh, bersih, SI Normal 72-76% -> Grade A / Mutu I (Gate 1)",
+               "Utuh, noda <= 1/32, SI Normal 72-76% -> Grade B / Mutu II (Gate 2)",
+               "Retak, noda > 1/32, atau SI Abnormal (Mutu III SNI) -> Grade C / Reject (Gate 3)",
+               "Indeks Bentuk SNI: Normal (72-76%), Abnormal (<72% / >76%)",
+               "Bobot Pasal 4.2: Kecil (<50g), Sedang (50-60g), Besar (>60g)"],
               "#FFFFFF", "#059669", title_color="#064E3B", text_color="#1F2937", title_size=10, sub_size=8.5, bullet_size=7.8)
 
     # Arrows between Vue and Flask
@@ -167,15 +167,15 @@ def generate_diagram1_portrait():
                "Riwayat sortir: /sorting_history",
                "ESP32 membaca perintah via WiFi",
                "Aktuator Servo Gate Pemilah Fisik:",
-               " • Gate 1 -> Jalur Rak Mutu I",
-               " • Gate 2 -> Jalur Rak Mutu II",
-               " • Gate 3 -> Jalur Rak Mutu III (Reject)"],
+               " • Gate 1 -> Jalur Grade A (Mutu I)",
+               " • Gate 2 -> Jalur Grade B (Mutu II)",
+               " • Gate 3 -> Jalur Grade C (Reject)"],
               "#FFFFFF", "#4F46E5", title_color="#312E81", text_color="#1F2937", title_size=10, sub_size=8.5, bullet_size=7.8)
 
     # Arrows from Decision Engine to Gemini and Firebase
-    draw_arrow(ax, 32, 45, 28, 37, label="Vektor Grading", color="#059669", lw=1.8, label_offset=(-3, 0))
+    draw_arrow(ax, 24, 45, 21, 37, label="Vektor Grading", color="#059669", lw=1.8, label_offset=(-2.5, 0))
     draw_arrow(ax, 68, 45, 72, 37, label="Payload Sortir (Gate 1/2/3)", color="#059669", lw=1.8, label_offset=(4, 0))
-    draw_arrow(ax, 28, 37, 32, 45, label="Narasi Audit", color="#CA8A04", lw=1.8, dashed=True, label_offset=(3, 0))
+    draw_arrow(ax, 36, 37, 39, 45, label="Narasi Audit", color="#CA8A04", lw=1.8, dashed=True, label_offset=(2.5, 0))
 
     out_file = os.path.join(OUT_DIR, "diagram_entire_system_portrait_word.png")
     plt.tight_layout()
@@ -215,7 +215,7 @@ def generate_diagram1_landscape():
                "Live monitoring status konveyor",
                "Visualisasi bounding box cacat",
                "Display metrik ESI & bobot fisik",
-               "Penetapan status Mutu I / II / III",
+               "Penetapan Grade A / B / C (Reject)",
                "Tampilan teks narasi audit Gemini",
                "Chatbot interaktif asisten SNI"],
               "#FFFFFF", "#2563EB", title_color="#1E3A8A", text_color="#1F2937", title_size=10, sub_size=8.5, bullet_size=7.8)
@@ -254,12 +254,12 @@ def generate_diagram1_landscape():
     # Sub-box 3C: Decision Engine SNI
     draw_card(ax, 40, 9, 68, 28,
               "3C. Decision Engine Mutu SNI 3926:2023 (modules/grading_logic.py)",
-              "Hierarki Aturan Keputusan Standar Mutu Telur",
-              ["Retak kerabang (cracked) -> Mutu III / Reject (Gate 3)",
-               "Noda kotoran (dirt) -> Mutu II (Gate 2)",
-               "Cangkang utuh bersih (good) -> Mutu I (Gate 1)",
-               "Standar ESI: Normal (72-76%), Lonjong (<72%), Bulat (>76%)",
-               "Standar Bobot: Kecil (<50g), Sedang (50-60g), Besar (>60g)"],
+              "Hierarki Aturan Keputusan Standar Mutu Telur (3 Jalur)",
+              ["Utuh, bersih, SI Normal 72-76% -> Grade A / Mutu I (Gate 1)",
+               "Utuh, noda <= 1/32, SI Normal 72-76% -> Grade B / Mutu II (Gate 2)",
+               "Retak, noda > 1/32, atau SI Abnormal (Mutu III SNI) -> Grade C / Reject",
+               "Bentuk SNI: Normal (72-76%) | Abnormal (<72% / >76%)",
+               "Bobot Pasal 4.2: Kecil (<50g), Sedang (50-60g), Besar (>60g)"],
               "#FFFFFF", "#059669", title_color="#064E3B", text_color="#1F2937", title_size=10, sub_size=8.5, bullet_size=7.5)
 
     # Arrows between Vue and Flask
@@ -290,9 +290,9 @@ def generate_diagram1_landscape():
                "Riwayat sortir: /sorting_history",
                "ESP32 membaca perintah via WiFi",
                "Aktuator Servo Gate Pemilah Konveyor:",
-               " • Gate 1 -> Jalur Rak Mutu I",
-               " • Gate 2 -> Jalur Rak Mutu II",
-               " • Gate 3 -> Jalur Rak Mutu III (Reject)"],
+               " • Gate 1 -> Jalur Grade A (Mutu I)",
+               " • Gate 2 -> Jalur Grade B (Mutu II)",
+               " • Gate 3 -> Jalur Grade C (Reject)"],
               "#FFFFFF", "#4F46E5", title_color="#312E81", text_color="#1F2937", title_size=10, sub_size=8.5, bullet_size=7.8)
 
     draw_arrow(ax, 108, 28, 114, 55, label="Vektor Grading", color="#059669", lw=1.8, label_offset=(0, 2))
@@ -369,12 +369,12 @@ def generate_diagram2_portrait():
     # Step 4
     draw_card(ax, 15, 56, 70, 18,
               "TAHAP 4: DECISION ENGINE MUTU SNI 3926:2023",
-              "Hierarki Aturan Evaluasi Mutu Otomatis",
-              ["Cabang Retak -> Vonis MUTU III / REJECT (Gate 3)",
-               "Cabang Noda Kotoran -> Vonis MUTU II (Gate 2)",
-               "Cabang Cangkang Utuh Bersih -> Vonis MUTU I (Gate 1)",
-               "Klasifikasi ESI: Normal (72-76%), Lonjong (<72%), Bulat (>76%)",
-               "Klasifikasi Bobot: Kecil (<50g), Sedang (50-60g), Besar (>60g)"],
+              "Hierarki Aturan Evaluasi Mutu Otomatis (3 Jalur)",
+              ["Utuh, Bersih, SI Normal -> GRADE A / MUTU I (Gate 1)",
+               "Utuh, Noda <= 1/32, SI Normal -> GRADE B / MUTU II (Gate 2)",
+               "Retak, Noda > 1/32, atau SI Abnormal (Mutu III SNI) -> GRADE C / REJECT",
+               "Indeks Bentuk SNI: Normal (72-76%), Abnormal (<72% / >76%)",
+               "Bobot Pasal 4.2: Kecil (<50g), Sedang (50-60g), Besar (>60g)"],
               "#FFFFFF", "#059669", title_color="#064E3B", text_color="#1F2937", title_size=10, sub_size=8.5, bullet_size=8)
 
     draw_arrow(ax, 29, 80, 40, 74, color="#D97706", lw=1.8)
@@ -409,7 +409,7 @@ def generate_diagram2_portrait():
               ["1. Display Web: Dashboard Vue.js menampilkan bounding box cacat,",
                "   tabel metrik 13 fitur SNI, dan narasi audit resmi Google Gemini.",
                "2. Sortir Fisik: Mikrokontroler ESP32 menggerakkan Servo Gate konveyor:",
-               "   • Gate 1 -> Mutu I | Gate 2 -> Mutu II | Gate 3 -> Reject"],
+               "   • Gate 1 -> Grade A | Gate 2 -> Grade B | Gate 3 -> Grade C (Reject)"],
               "#FFFFFF", "#475569", title_color="#0F172A", text_color="#1F2937", title_size=10, sub_size=8.5, bullet_size=7.8)
 
     draw_arrow(ax, 29, 32, 38, 26, color="#CA8A04", lw=1.8)
@@ -493,15 +493,15 @@ def generate_diagram2_landscape():
               "Standar Nasional Indonesia (SNI 3926:2023)",
               ["Evaluasi Hasil Deteksi & Geometri:",
                "------------------------------------",
-               "HIERARKI KEPUTUSAN MUTU:",
-               "• Retak -> MUTU III / REJECT (Gate 3)",
-               "• Noda kotoran -> MUTU II (Gate 2)",
-               "• Utuh & bersih -> MUTU I (Gate 1)",
+               "HIERARKI KEPUTUSAN (3 JALUR):",
+               "• Grade A (Mutu I) -> Gate 1",
+               "• Grade B (Mutu II) -> Gate 2",
+               "• Grade C (Reject: Mutu III SNI & Retak)",
                "------------------------------------",
-               "KLASIFIKASI BENTUK (ESI):",
-               "• Normal (72-76%), Lonjong, Bulat",
+               "KLASIFIKASI BENTUK (SI SNI):",
+               "• Normal (72-76%), Abnormal (<72%/>76%)",
                "------------------------------------",
-               "KLASIFIKASI BOBOT SNI:",
+               "KLASIFIKASI BOBOT (PASAL 4.2):",
                "• Kecil (<50g) | Sedang | Besar (>60g)"],
               "#FFFFFF", "#059669", title_color="#064E3B", text_color="#1F2937", title_size=10.5, sub_size=9, bullet_size=8)
 
@@ -526,9 +526,9 @@ def generate_diagram2_landscape():
                "Node: {gate, grade, confidence}",
                "ESP32 membaca instruksi via WiFi",
                "Memicu Servo Gate Konveyor:",
-               " • Gate 1 -> Rak Telur Mutu I",
-               " • Gate 2 -> Rak Telur Mutu II",
-               " • Gate 3 -> Rak Telur Mutu III"],
+               " • Gate 1 -> Jalur Grade A (Mutu I)",
+               " • Gate 2 -> Jalur Grade B (Mutu II)",
+               " • Gate 3 -> Jalur Grade C (Reject)"],
               "#FFFFFF", "#4F46E5", title_color="#312E81", text_color="#1F2937", title_size=10, sub_size=8.5, bullet_size=8)
 
     draw_arrow(ax, 118, 52, 122, 62, label="Vektor Grading", color="#059669", lw=1.8)
@@ -627,7 +627,7 @@ def generate_word_document():
     add_body("• Layer 3 (Computing Backend - Flask REST API):")
     add_body("   - OpenCV: Normalisasi canvas hitam 640x640, fitting elips sumbu L & W, kalkulasi ESI, serta estimasi bobot fisik.")
     add_body("   - YOLOv8-seg: Segmentasi piksel retak (cracked) dan noda (dirt) dengan filter spasial cangkang dan konfirmasi fraktur fisik.")
-    add_body("   - Decision Engine: Evaluasi hierarki mutu SNI 3926:2023 (Mutu I, Mutu II, dan Mutu III / Reject).")
+    add_body("   - Decision Engine: Evaluasi hierarki mutu SNI 3926:2023 menjadi Grade A (Mutu I), Grade B (Mutu II), dan Grade C (Reject, mencakup Mutu III SNI & kerabang retak).")
     add_body("• Layer 4 (Cloud LLM Auditor): Google Gemini (gemini-3.5-flash) untuk generasi narasi laporan audit resmi dan layanan chatbot interaktif.")
     add_body("• Layer 5 (IoT & Aktuator Konveyor): Sinkronisasi real-time Firebase Realtime DB ke mikrokontroler ESP32 untuk penggerak servo gate pemilah fisik.")
 
@@ -735,7 +735,7 @@ def generate_ppt_presentation():
     bullets = [
         "Kolaborasi OpenCV & YOLOv8: Pengukuran geometri fisik (ESI & bobot) + segmentasi cacat kerabang.",
         "Verifikasi Fraktur Fisik (Consensus): Menghilangkan false alarm pantulan cahaya lampu (specular glare).",
-        "Standarisasi Mutu SNI 3926:2023: Pemilahan objektif ke Mutu I, Mutu II, dan Mutu III (Reject).",
+        "Standarisasi Mutu SNI 3926:2023: Pemilahan objektif ke Grade A (Mutu I), Grade B (Mutu II), dan Grade C (Reject).",
         "Explainable AI Google Gemini: Menyajikan laporan naratif audit mutu transparan dan chatbot asisten SNI.",
         "Mekanikal Otomatis Real-Time: Sinkronisasi instan via Firebase RTDB ke mikrokontroler ESP32 servo gate."
     ]

@@ -368,7 +368,7 @@ def predict():
                         cracked_boxes = []
 
                 # HIERARKI KEPUTUSAN SNI 3926:2023:
-                # Prioritas 1: Retak Cangkang (CRACKED) - Cacat Mutu Kritis (Mutu III / Reject)
+                # Prioritas 1: Retak Cangkang (CRACKED) - Cacat Mutu Kritis (Grade C / Reject)
                 if is_crack_confirmed or has_physical_crack:
                     angle_dominant = "cracked"
                     angle_max_conf = 0.985
@@ -395,7 +395,7 @@ def predict():
                         detections = [best_box]
                     print(f"[PREDICT] Angle {idx} DECISION: CRACKED (conf={angle_max_conf})")
 
-                # Prioritas 2: Noda Cangkang (DIRT) - Mutu II (Ambang batas SNI noda nyata >= 1.0%)
+                # Prioritas 2: Noda Cangkang (DIRT) - Kandidat Grade B / Mutu II (Toleransi noda <= 1/32, bentuk Normal SI 72-76%)
                 elif dirt_boxes:
                     angle_dominant = "dirt"
                     raw_max = max(d["confidence"] for d in dirt_boxes)
@@ -405,7 +405,7 @@ def predict():
                     detections = [best_dirt]
                     print(f"[PREDICT] Angle {idx} DECISION: DIRT (raw_max={raw_max:.4f}, calibrated={angle_max_conf})")
                 else:
-                    # Tidak ada defect valid -> telur bersih / utuh (Mutu I)
+                    # Tidak ada defect valid -> telur bersih / utuh (kandidat Grade A / Mutu I jika SI 72-76%)
                     angle_dominant = "good"
                     angle_max_conf = 0.985
                     detections = []
@@ -585,8 +585,8 @@ def predict():
         # 8. Sinkronisasi Real-Time ke Firebase untuk Aktuator Konveyor ESP32
         if FIREBASE_AVAILABLE and firebase_db_ref:
             try:
-                final_grade_str = str(grading_result.get("final_grade", "Mutu III (Reject)"))
-                grade_code_str = str(grading_result.get("grade_code", "MUTU_III"))
+                final_grade_str = str(grading_result.get("final_grade", "Grade C (Reject)"))
+                grade_code_str = str(grading_result.get("grade_code", "REJECT"))
                 gate_num = 1 if grade_code_str == "MUTU_I" else (2 if grade_code_str == "MUTU_II" else 3)
                 sort_payload = {
                     "is_egg": True,

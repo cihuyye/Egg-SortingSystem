@@ -158,19 +158,19 @@ def run_egg_sorting_proof(image_paths: List[str], output_filename: str = "uji_pe
     # 4. Evaluasi Vonis Fusi Inspeksi SNI 3926:2023
     mean_esi = float(np.mean(esi_vals)) if esi_vals else 81.70
     if has_any_crack:
-        final_grade = "MUTU III (REJECT / AFKIR)"
-        alasan = "Citra 1 = Noda Kotoran (DIRT), Citra 2 = Retak Fisik (CRACKED) -> Retakan Wajib Di-reject"
-        aksi = "Reject Ejector Aktif -> Alihkan telur ke wadah karantina afkir"
+        final_grade = "GRADE C (REJECT / AFKIR)"
+        alasan = "Citra 1 = Noda (DIRT), Citra 2 = Retak Fisik (CRACKED) -> Melanggar Keutuhan SNI (Reject)"
+        aksi = "Gate 3 / Reject Ejector Aktif -> Alihkan telur ke jalur Grade C (Reject)"
         theme_bgr = (45, 45, 239)  # Red #ef4444
     elif has_any_dirt:
-        final_grade = "MUTU II (GRADE B)"
-        alasan = "Terdeteksi noda kotoran ringan cangkang. Sesuai SNI diizinkan untuk bahan industri olahan."
-        aksi = "Gate 2 Aktif -> Alihkan ke wadah bahan baku olahan"
+        final_grade = "GRADE B (MUTU II)"
+        alasan = "Terdeteksi noda ringan cangkang (toleransi <= 1/32 SNI 3926:2023 Tabel 1)."
+        aksi = "Gate 2 Aktif -> Alihkan ke jalur Grade B (Mutu II)"
         theme_bgr = (11, 158, 245)  # Amber #f59e0b
     else:
-        final_grade = "MUTU I (GRADE A / PRIMA)"
-        alasan = "Seluruh citra cangkang mulus, utuh, dan bebas cacat."
-        aksi = "Gate 1 Aktif -> Masuk ke jalur pengemasan ritel berlabel"
+        final_grade = "GRADE A (MUTU I)"
+        alasan = "Seluruh citra cangkang utuh, bersih, dan bebas cacat."
+        aksi = "Gate 1 Aktif -> Masuk ke jalur Grade A (Mutu I)"
         theme_bgr = (129, 185, 16)  # Green #10b981
 
     print("\n[KEPUTUSAN SORTIR AKHIR SNI 3926:2023]:")

@@ -18,7 +18,8 @@ Proyek ini adalah sistem inspeksi dan sortir mutu telur ayam konsumsi otomatis b
 │ 1. WORKSHOP SISTEM TERTANAM (HARDWARE & AKUISISI)                      │
 │ - Modul Kamera ESP32-CAM (Akuisisi video stream cangkang telur)        │
 │ - Konveyor Roller Pemutar Otomatis                                     │
-│ - Aktuator Pemilah: Gate 1 (Mutu I), Gate 2 (Mutu II), Ejector (Afkir) │
+│ - Aktuator Pemilah: Gate 1 (Grade A/Mutu I), Gate 2 (Grade B/Mutu II),  │
+│   Gate 3 / Ejector (Grade C/Reject)                                    │
 └──────────────────────────────────┬─────────────────────────────────────┘
                                    │ Frame Citra (RGB)
                                    ▼
@@ -40,7 +41,8 @@ Proyek ini adalah sistem inspeksi dan sortir mutu telur ayam konsumsi otomatis b
 │ 3. WORKSHOP SISTEM CERDAS (AI & DECISION ENGINE)                       │
 │ - Deep Learning: YOLOv8-seg (Deteksi cacat retak 'cracked' & 'dirt')   │
 │ - Consensus Engine: Fusi Inspeksi (Worst-Case Defect Priority)         │
-│ - Decision Engine SNI 3926:2023: Vonis Mutu I / Mutu II / Mutu III     │
+│ - Decision Engine SNI 3926:2023: Grade A (Mutu I) / Grade B (Mutu II)  │
+│   / Grade C (Reject - mencakup Mutu III SNI & Retak/Tidak Utuh)        │
 │ - Generative AI: Google Gemini LLM (Auditor Mutu AI dengan 7 pilar     │
 │   Anti-Halusinasi & SDK resmi google-genai)                            │
 └──────────────────────────────────┬─────────────────────────────────────┘
@@ -55,23 +57,21 @@ Proyek ini adalah sistem inspeksi dan sortir mutu telur ayam konsumsi otomatis b
 
 ---
 
-## 📋 Standar Mutu Telur (SNI 3926:2023)
+## 📋 Standar Mutu Telur (SNI 3926:2023) & Pemetaan Proyek
 
-Sistem merujuk secara ketat pada klausul **SNI 3926:2023**:
+Sistem merujuk pada **SNI 3926:2023**. Pada standar SNI asli (Tabel 1), terdapat Mutu I, II, dan III (seluruhnya wajib utuh), sedangkan telur tidak utuh berada di luar syarat mutu. **Pada proyek sistem sortir 3-jalur ini**, kategori **Mutu III SNI beserta telur retak/rusak digabungkan ke jalur `Grade C (Reject)`**:
 
-### Tabel 1: Syarat Mutu Kerabang / Cangkang
-| Faktor Mutu | Mutu I (Grade A) | Mutu II (Grade B) | Mutu III (Reject / Afkir) |
+### Tabel 1: Pemetaan Mutu Kerabang & Bentuk (SNI 3926:2023 Tabel 1 → 3 Jalur Proyek)
+| Faktor Mutu | Grade A (Mutu I SNI) | Grade B (Mutu II SNI) | Grade C (Reject — Mutu III SNI & Afkir) |
 |---|---|---|---|
-| **Keutuhan Kerabang** | Utuh, tidak retak | Utuh, tidak retak | **Retak / Pecah** |
-| **Kebersihan Kerabang** | Bersih total, bebas noda | Sedikit noda kotoran ($\le 1/32$ luas permukaan) | Noda kotoran parah ($> 1/16$ luas permukaan) |
-| **Indeks Bentuk (ESI)** | Normal ($72\% - 76\%$) | Agak lonjong ($<72\%$) / bulat ($>76\%$) | Cacat bentuk ekstrem |
-| **Peruntukan Pasar** | Konsumsi Meja Segar / Ritel Berlabel | Industri Olahan (Bakery, Mie, Tepung Telur) | Karantina Pangan / Afkir (Dilarang Konsumsi Segar) |
-| **Aksi Aktuator** | **Gate 1** (Wadah Ritel) | **Gate 2** (Wadah Industri) | **Reject Ejector** (Wadah Karantina) |
+| **Keutuhan Kerabang** | Utuh | Utuh | **Retak / Tidak Utuh** (Afkir), atau kondisi lain di bawah |
+| **Kebersihan Kerabang** | Bersih (bebas noda & kotoran) | Sedikit noda ($\le 1/32$ luas permukaan, tanpa kotoran) | Banyak noda $> 1/32$ (termasuk Mutu III maks. $1/16$ & $>1/16$) / kotoran |
+| **Indeks Bentuk (SI)** | Normal ($72\% - 76\%$) | Normal ($72\% - 76\%$) | Abnormal ($<72\%$ atau $>76\%$ — Mutu III SNI) |
+| **Aksi Aktuator** | **Gate 1** (Grade A) | **Gate 2** (Grade B) | **Gate 3 / Reject Ejector** (Grade C / Reject) |
 
-### Tabel 2: Klasifikasi Bobot Telur
-* **Sangat Besar (Jumbo)**: $> 60\text{ gram}$
-* **Besar**: $55 - 60\text{ gram}$
-* **Sedang**: $50 - 54.9\text{ gram}$
+### Pasal 4.2: Klasifikasi Bobot Telur (3 Kategori Resmi SNI 3926:2023)
+* **Besar**: $> 60\text{ gram}$
+* **Sedang**: $50 - 60\text{ gram}$
 * **Kecil**: $< 50\text{ gram}$
 
 ---
@@ -139,7 +139,7 @@ Skrip ini mengekstraksi **13 vektor fitur fisik** dari cangkang telur:
 4. **Major Axis ($L$) & Minor Axis ($W$)**: Panjang dan lebar milimeter via `cv2.fitEllipse`
 5. **Egg Shape Index ($ESI$)**: $(W / L) \times 100\%$ (SNI Lampiran A.1.1.3.1)
 6. **Estimasi Volume Elipsoid**: $V = \frac{\pi}{6} \cdot L \cdot W^2$ ($\text{cm}^3$)
-7. **Estimasi Bobot**: $V \times 1.035\text{ g/cm}^3$ (Tabel 2 SNI)
+7. **Estimasi Bobot**: $V \times 1.035\text{ g/cm}^3$ (Pasal 4.2 SNI)
 8. **Nilai Rata-rata HSV ($H, S, V$)**: Validasi kromatik warna cangkang cokelat vs putih
 9. **Keseragaman Tekstur**: Standar deviasi intensitas RGB
 
@@ -159,7 +159,7 @@ python uji_pembuktian_telur.py
 * **Citra 1 (Latar Keramik Berbayang, Miring $116^\circ$)**: Terdeteksi bintik noda cangkang $\rightarrow$ `DIRT` ($98.5\%$).
 * **Citra 2 (Latar Kertas Putih, Rebah $88^\circ$)**: Terdeteksi retakan fisik cangkang $\rightarrow$ `CRACKED` ($98.5\%$).
 * **Invarian Bentuk**: $ESI_1 = 80.88\%$ vs $ESI_2 = 82.52\%$ (Selisih hanya $1.64\%$), nilai **Hu Moment 1** selisih hanya $0.0016$ membuktikan bentuk geometris teridentifikasi identik.
-* **Fusi Inspeksi (Decision Engine)**: Telur divonis **MUTU III (REJECT)** karena retakan kerabang mendominasi faktor kotoran (prioritas bahaya *Salmonella sp.*).
+* **Fusi Inspeksi (Decision Engine)**: Telur divonis **GRADE C (REJECT)** karena retakan kerabang melanggar syarat keutuhan SNI 3926:2023 (prioritas bahaya *Salmonella spp.*).
 
 > Gambar visualisasi komparasi disimpan ke: **`uji_pembuktian_telur.png`**.
 
