@@ -195,6 +195,22 @@ def run_feature_extraction_demo(image_path: str, output_image_path: str = os.pat
     print(f"   -> {output_full_path}")
     print("=" * 80)
 
+    # 9. TAMPILKAN JENDELA VISUALISASI FULL / BESAR DI LAYAR
+    print("\n🖥️  Membuka jendela visualisasi citra 6 tahap...")
+    print("👉 Tekan tombol apa saja (atau ESC / Spasi) pada jendela gambar untuk menutup.")
+    try:
+        window_title = "DEMO EKSTRAKSI FITUR PCV - SISTEM SORTIR TELUR SNI 3926:2023"
+        cv2.namedWindow(window_title, cv2.WINDOW_NORMAL)
+        # Atur ukuran jendela besar agar terlihat jelas di proyektor/layar laptop
+        cv2.resizeWindow(window_title, 1400, 880)
+        cv2.imshow(window_title, composite)
+        cv2.waitKey(0)
+        cv2.destroyAllWindows()
+    except Exception as e:
+        # Jika lingkungan tidak mendukung GUI (headless), buka otomatis menggunakan viewer sistem Windows
+        print(f"ℹ️ Membuka gambar di image viewer Windows: {e}")
+        os.system(f'start "" "{output_full_path}"')
+
 
 if __name__ == "__main__":
     # Cari sampel citra yang ada di dataset

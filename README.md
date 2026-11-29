@@ -4,7 +4,7 @@
 > 2. **Workshop Sistem Cerdas**  
 > 3. **Workshop Sistem Tertanam**  
 
-Proyek ini adalah sistem inspeksi dan sortir mutu telur ayam konsumsi otomatis berbasis standar **SNI 3926:2023 (Telur Ayam Konsumsi - Mutu dan Penanganan)**. Sistem mengintegrasikan kamera inspeksi multi-sudut (360°), pemrosesan citra digital OpenCV, model deep learning YOLOv8-seg, sistem pendukung keputusan (*Decision Engine*), mikrokontroler aktuator pemilah fisik, serta asisten auditor interaktif berbasis **Google Gemini LLM**.
+Proyek ini adalah sistem inspeksi dan sortir mutu telur ayam konsumsi otomatis berbasis standar **SNI 3926:2023 (Telur Ayam Konsumsi - Mutu dan Penanganan)**. Sistem mengintegrasikan kamera inspeksi, pemrosesan citra digital OpenCV, model deep learning YOLOv8-seg, sistem pendukung keputusan (*Decision Engine*), mikrokontroler aktuator pemilah fisik, serta asisten auditor interaktif berbasis **Google Gemini LLM**.
 
 ---
 
@@ -16,7 +16,7 @@ Proyek ini adalah sistem inspeksi dan sortir mutu telur ayam konsumsi otomatis b
          ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │ 1. WORKSHOP SISTEM TERTANAM (HARDWARE & AKUISISI)                      │
-│ - Modul Kamera ESP32-CAM (Akuisisi video stream multi-sudut 360°)      │
+│ - Modul Kamera ESP32-CAM (Akuisisi video stream cangkang telur)        │
 │ - Konveyor Roller Pemutar Otomatis                                     │
 │ - Aktuator Pemilah: Gate 1 (Mutu I), Gate 2 (Mutu II), Ejector (Afkir) │
 └──────────────────────────────────┬─────────────────────────────────────┘
@@ -39,7 +39,7 @@ Proyek ini adalah sistem inspeksi dan sortir mutu telur ayam konsumsi otomatis b
 ┌────────────────────────────────────────────────────────────────────────┐
 │ 3. WORKSHOP SISTEM CERDAS (AI & DECISION ENGINE)                       │
 │ - Deep Learning: YOLOv8-seg (Deteksi cacat retak 'cracked' & 'dirt')   │
-│ - Multi-Angle Consensus Engine: Fusi 360° (Worst-Case Defect Priority) │
+│ - Consensus Engine: Fusi Inspeksi (Worst-Case Defect Priority)         │
 │ - Decision Engine SNI 3926:2023: Vonis Mutu I / Mutu II / Mutu III     │
 │ - Generative AI: Google Gemini LLM (Auditor Mutu AI dengan 7 pilar     │
 │   Anti-Halusinasi & SDK resmi google-genai)                            │
@@ -83,7 +83,7 @@ Egg-SortingSystem/
 ├── app_flask.py                 # Backend REST API Server (Port 8000)
 ├── compare_models.py            # Skrip komparasi head-to-head YOLOv8 vs RetinaNet
 ├── demo_ekstraksi_fitur.py      # Skrip demo & pembuktian visual 6 panel ekstraksi fitur
-├── uji_pembuktian_telur.py      # Skrip pengujian pembuktian fusi multi-sudut (Sudut 1 & 2)
+├── uji_pembuktian_telur.py      # Skrip pengujian pembuktian inspeksi citra telur (Citra 1 & 2)
 ├── START_SYSTEM.bat             # Otomasi startup sistem (Flask API + Vue Dashboard)
 ├── run_flask.bat                # Script peluncuran Flask API backend
 ├── requirements.txt             # Dependensi Python resmi
@@ -147,7 +147,7 @@ Skrip ini mengekstraksi **13 vektor fitur fisik** dari cangkang telur:
 
 ---
 
-## 🔬 Pengujian Fusi Multi-Sudut (360° Inspection)
+## 🔬 Pengujian Fusi Inspeksi
 
 Untuk membuktikan keandalan sistem terhadap variasi orientasi dan latar belakang:
 
@@ -155,11 +155,11 @@ Untuk membuktikan keandalan sistem terhadap variasi orientasi dan latar belakang
 python uji_pembuktian_telur.py
 ```
 
-### Hasil Pengujian Nyata 1 Telur dengan 2 Sudut:
-* **Sudut 1 (Latar Keramik Berbayang, Miring $116^\circ$)**: Terdeteksi bintik noda cangkang $\rightarrow$ `DIRT` ($98.5\%$).
-* **Sudut 2 (Latar Kertas Putih, Rebah $88^\circ$)**: Terdeteksi retakan fisik cangkang $\rightarrow$ `CRACKED` ($98.5\%$).
+### Hasil Pengujian Nyata 1 Telur dengan 2 Kondisi Latar:
+* **Citra 1 (Latar Keramik Berbayang, Miring $116^\circ$)**: Terdeteksi bintik noda cangkang $\rightarrow$ `DIRT` ($98.5\%$).
+* **Citra 2 (Latar Kertas Putih, Rebah $88^\circ$)**: Terdeteksi retakan fisik cangkang $\rightarrow$ `CRACKED` ($98.5\%$).
 * **Invarian Bentuk**: $ESI_1 = 80.88\%$ vs $ESI_2 = 82.52\%$ (Selisih hanya $1.64\%$), nilai **Hu Moment 1** selisih hanya $0.0016$ membuktikan bentuk geometris teridentifikasi identik.
-* **Fusi Multi-Sudut (Decision Engine)**: Telur divonis **MUTU III (REJECT)** karena retakan kerabang mendominasi faktor kotoran (prioritas bahaya *Salmonella sp.*).
+* **Fusi Inspeksi (Decision Engine)**: Telur divonis **MUTU III (REJECT)** karena retakan kerabang mendominasi faktor kotoran (prioritas bahaya *Salmonella sp.*).
 
 > Gambar visualisasi komparasi disimpan ke: **`uji_pembuktian_telur.png`**.
 
@@ -203,7 +203,7 @@ Server aktif pada **`http://127.0.0.1:8000`**.
 ### 3. Dokumentasi REST API Endpoints
 * **`GET /api/v1/status`**: Cek status server, ketersediaan model YOLOv8, dan koneksi LLM.
 * **`GET /api/v1/model-info`**: Informasi detail arsitektur YOLOv8, metrik akurasi mAP50, dan OpenCV.
-* **`POST /api/v1/predict`**: Mengirim 1 atau beberapa file citra telur (inspeksi multi-sudut 360°). Mengembalikan vonis mutu SNI, ESI, bobot, bounding box cacat, dan narasi interpretasi LLM.
+* **`POST /api/v1/predict`**: Mengirim 1 atau beberapa file citra telur. Mengembalikan vonis mutu SNI, ESI, bobot, bounding box cacat, dan narasi interpretasi LLM.
 * **`POST /api/v1/chat`**: Endpoint interaksi tanya-jawab interaktif dengan Auditor Mutu AI.
 
 ### 4. Menjalankan Frontend Dashboard

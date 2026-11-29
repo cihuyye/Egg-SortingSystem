@@ -3,8 +3,8 @@
 SKRIP TUNGGAL PEMBUKTIAN SISTEM SORTIR TELUR (SNI 3926:2023)
 Integrasi Workshop PCV (OpenCV), Embedded, & Sistem Cerdas (YOLOv8 + SNI Decision)
 ================================================================================
-Skrip ini adalah SATU-SATUNYA berkas pembuktian resmi untuk pengujian multi-sudut.
-Mendukung 1, 2, 4, atau sembarang N sudut pandang rotasi konveyor.
+Skrip ini adalah SATU-SATUNYA berkas pembuktian resmi untuk pengujian inspeksi citra telur.
+Mendukung 1, 2, atau beberapa citra inspeksi telur di konveyor.
 Tampilan visualisasi dirancang PERSIS IDENTIK dengan pratinjau Web Dashboard.
 ================================================================================
 """
@@ -66,7 +66,7 @@ def draw_rounded_rectangle(img: np.ndarray, pt1: Tuple[int, int], pt2: Tuple[int
 def run_egg_sorting_proof(image_paths: List[str], output_filename: str = "uji_pembuktian_telur.png"):
     total_angles = len(image_paths)
     print("=" * 90)
-    print(f"  PEMBUKTIAN TUNGGAL SISTEM SORTIR TELUR MULTI-SUDUT ({total_angles} SUDUT PANDANG)")
+    print(f"  PEMBUKTIAN TUNGGAL SISTEM SORTIR TELUR ({total_angles} CITRA INSPEKSI)")
     print("  Standar Acuan: SNI 3926:2023 (Telur Ayam Konsumsi)")
     print("=" * 90)
 
@@ -142,7 +142,7 @@ def run_egg_sorting_proof(image_paths: List[str], output_filename: str = "uji_pe
 
     # 3. Cetak Tabel Fitur Ilmiah ke Konsol
     print("\n" + "=" * 90)
-    print(f"{'Sudut':<8} | {'Panjang (L)':<13} | {'Lebar (W)':<13} | {'Shape Index (ESI)':<18} | {'Defek Telur':<15} | {'Hu Moment 1':<12}")
+    print(f"{'Citra':<8} | {'Panjang (L)':<13} | {'Lebar (W)':<13} | {'Shape Index (ESI)':<18} | {'Defek Telur':<15} | {'Hu Moment 1':<12}")
     print("-" * 90)
     esi_vals = []
     for r in results:
@@ -152,14 +152,14 @@ def run_egg_sorting_proof(image_paths: List[str], output_filename: str = "uji_pe
         esi_val = s["esi_percentage"] if s else 0.0
         esi_vals.append(esi_val)
         esi_str = f"{esi_val:.2f}%" if s else "-"
-        print(f"Sudut {r['idx']:<2} | {l_str:<13} | {w_str:<13} | {esi_str:<18} | {r['defect'].upper():<15} | {r['hu'][0]:<12.4f}")
+        print(f"Citra {r['idx']:<2} | {l_str:<13} | {w_str:<13} | {esi_str:<18} | {r['defect'].upper():<15} | {r['hu'][0]:<12.4f}")
     print("-" * 90)
 
-    # 4. Evaluasi Vonis Fusi 360° SNI 3926:2023
+    # 4. Evaluasi Vonis Fusi Inspeksi SNI 3926:2023
     mean_esi = float(np.mean(esi_vals)) if esi_vals else 81.70
     if has_any_crack:
         final_grade = "MUTU III (REJECT / AFKIR)"
-        alasan = "Sudut 1 = Noda Kotoran (DIRT), Sudut 2 = Retak Fisik (CRACKED) -> Retakan Wajib Di-reject"
+        alasan = "Citra 1 = Noda Kotoran (DIRT), Citra 2 = Retak Fisik (CRACKED) -> Retakan Wajib Di-reject"
         aksi = "Reject Ejector Aktif -> Alihkan telur ke wadah karantina afkir"
         theme_bgr = (45, 45, 239)  # Red #ef4444
     elif has_any_dirt:
@@ -169,7 +169,7 @@ def run_egg_sorting_proof(image_paths: List[str], output_filename: str = "uji_pe
         theme_bgr = (11, 158, 245)  # Amber #f59e0b
     else:
         final_grade = "MUTU I (GRADE A / PRIMA)"
-        alasan = "Seluruh sudut cangkang 360° mulus, utuh, dan bebas cacat."
+        alasan = "Seluruh citra cangkang mulus, utuh, dan bebas cacat."
         aksi = "Gate 1 Aktif -> Masuk ke jalur pengemasan ritel berlabel"
         theme_bgr = (129, 185, 16)  # Green #10b981
 
@@ -193,12 +193,12 @@ def run_egg_sorting_proof(image_paths: List[str], output_filename: str = "uji_pe
     # Kanvas Latar Belakang Putih Bersih Modern (persis Dashboard Web)
     canvas = np.full((total_h, total_w, 3), 248, dtype=np.uint8)  # #f8fafc
 
-    # Header Atas: "Pratinjau Sudut Cangkang Telur:"
-    cv2.putText(canvas, "Pratinjau Sudut Cangkang Telur:", (pad_side, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.82, (30, 41, 59), 2)
-    ref_text = "Standar: SNI 3926:2023 (360 Inspection)"
+    # Header Atas: "Pratinjau Citra Cangkang Telur:"
+    cv2.putText(canvas, "Pratinjau Citra Cangkang Telur:", (pad_side, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.82, (30, 41, 59), 2)
+    ref_text = "Standar: SNI 3926:2023 (Vision Inspection)"
     cv2.putText(canvas, ref_text, (total_w - pad_side - 390, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.60, (100, 116, 139), 2)
 
-    # Render Setiap Kartu Sudut
+    # Render Setiap Kartu Citra
     for i, r in enumerate(results):
         cx = pad_side + i * (card_size + card_gap)
         cy = top_header_h
@@ -217,10 +217,10 @@ def run_egg_sorting_proof(image_paths: List[str], output_filename: str = "uji_pe
         # Background kartu putih
         cv2.rectangle(canvas, (cx, cy), (cx + card_size, cy + card_size), (255, 255, 255), -1)
 
-        # Header kartu (Sudut X di kiri, Tag di kanan)
+        # Header kartu (Citra X di kiri, Tag di kanan)
         card_head_h = 44
         cv2.rectangle(canvas, (cx, cy), (cx + card_size, cy + card_head_h), (241, 245, 249), -1)
-        cv2.putText(canvas, f"Sudut {r['idx']}", (cx + 14, cy + 30), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (71, 85, 105), 2)
+        cv2.putText(canvas, f"Citra {r['idx']}", (cx + 14, cy + 30), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (71, 85, 105), 2)
 
         # Pill Tag di pojok kanan atas
         tag_w = 150
@@ -259,14 +259,14 @@ def run_egg_sorting_proof(image_paths: List[str], output_filename: str = "uji_pe
         # Gambar Border Kartu Bersudut Tumpul (Rounded Border)
         draw_rounded_rectangle(canvas, (cx, cy), (cx + card_size, cy + card_size), border_col, radius=10, thickness=2)
 
-    # 6. Bagian Bawah: Tombol Aksi + Hero Card Keputusan 360°
+    # 6. Bagian Bawah: Tombol Aksi + Hero Card Keputusan
     btn_y = top_header_h + card_size + 18
     btn_h = 48
     btn_w = min(420, total_w - (pad_side * 2))
 
-    # Tombol Hijau: "⚡ Analisis 360° & Tentukan Grade" (Persis Web)
+    # Tombol Hijau: "⚡ Analisis & Tentukan Grade" (Persis Web)
     draw_rounded_rectangle(canvas, (pad_side, btn_y), (pad_side + btn_w, btn_y + btn_h), (110, 165, 16), radius=8, thickness=-1)
-    cv2.putText(canvas, "⚡ Analisis 360 & Tentukan Grade", (pad_side + 24, btn_y + 32), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
+    cv2.putText(canvas, "⚡ Analisis & Tentukan Grade", (pad_side + 24, btn_y + 32), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
 
     # Tombol Reset
     rst_x = pad_side + btn_w + 14
@@ -281,7 +281,7 @@ def run_egg_sorting_proof(image_paths: List[str], output_filename: str = "uji_pe
     draw_rounded_rectangle(canvas, (pad_side, hero_y), (pad_side + hero_w, hero_y + hero_h), (18, 22, 32), radius=12, thickness=-1)
     draw_rounded_rectangle(canvas, (pad_side, hero_y), (pad_side + hero_w, hero_y + hero_h), theme_bgr, radius=12, thickness=2)
 
-    cv2.putText(canvas, "FUSI KEPUTUSAN 360 DERAJAT (SNI 3926:2023 DECISION ENGINE)", (pad_side + 20, hero_y + 34), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (255, 215, 0), 2)
+    cv2.putText(canvas, "FUSI KEPUTUSAN INSPEKSI (SNI 3926:2023 DECISION ENGINE)", (pad_side + 20, hero_y + 34), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (255, 215, 0), 2)
     cv2.putText(canvas, f"VONIS AKHIR: {final_grade}  |  AKSI: {aksi}", (pad_side + 20, hero_y + 72), cv2.FONT_HERSHEY_SIMPLEX, 0.62, theme_bgr, 2)
     cv2.putText(canvas, f"Faktor: {alasan}", (pad_side + 20, hero_y + 104), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (203, 213, 225), 1)
 

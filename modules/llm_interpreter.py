@@ -6,7 +6,7 @@ Model: Google Gemini (gemini-3.5-flash)
 SDK: google-genai (resmi, menggantikan google-generativeai yang deprecated)
 ================================================================================
 
-Modul ini menghubungkan hasil inspeksi fisik cangkang (YOLOv8 360°) dan pengukuran
+Modul ini menghubungkan hasil inspeksi fisik cangkang (YOLOv8-seg) dan pengukuran
 geometri/bobot (OpenCV) ke Google Gemini API.
 
 Fitur Unggulan:
@@ -68,7 +68,7 @@ MAX_CHAT_HISTORY_TURNS = 10
 SYSTEM_PROMPT = """Kamu adalah seorang **Auditor Mutu & Ahli Standardisasi Telur Ayam Konsumsi** yang bertugas pada lini sortir otomatis berbasis **SNI 3926:2023** (Telur Ayam Konsumsi - Mutu dan Penanganan).
 
 **PERAN & TUGAS UTAMA:**
-1. Menerima data hasil inspeksi otomatis computer vision (YOLOv8 deteksi cangkang 360° dan OpenCV geometri dimensi/bentuk/bobot).
+1. Menerima data hasil inspeksi otomatis computer vision (YOLOv8-seg deteksi cangkang dan OpenCV geometri dimensi/bentuk/bobot).
 2. Menyusun **interpretasi naratif komprehensif** dan melayani pertanyaan atau prompt manual dari pengguna / operator melalui antarmuka **Chatbot Interaktif** dalam Bahasa Indonesia.
 
 **ATURAN ANTI-HALUSINASI (WAJIB DIPATUHI MUTLAK):**
@@ -162,7 +162,7 @@ def get_out_of_context_warning_response() -> Dict[str, Any]:
         "⚠️ **PERINGATAN: TOPIK DI LUAR KONTEKS SISTEM!**\n\n"
         "Prompt atau pertanyaan Anda terdeteksi tidak relevan dengan sistem sortir mutu telur konsumsi.\n\n"
         "**Batasan Topik yang Diperbolehkan:**\n"
-        "• 🔍 **Cacat Cangkang**: Evaluasi retak (cracked), noda kotoran (dirt), dan kebersihan cangkang 360°\n"
+        "• 🔍 **Cacat Cangkang**: Evaluasi retak (cracked), noda kotoran (dirt), dan kebersihan cangkang\n"
         "• 📐 **Geometri & Bobot**: Dimensi panjang/lebar, berat gram, dan Egg Shape Index (ESI ideal 72–76%)\n"
         "• 📋 **Regulasi SNI**: Klausul SNI 3926:2023, justifikasi penetapan Mutu I, II, atau III (Reject)\n"
         "• ⚙️ **Operasional**: Rekomendasi aktuator servo jalur konveyor dan keamanan pangan konsumsi\n\n"
@@ -239,7 +239,7 @@ def build_inspection_prompt(inspection_data: Dict[str, Any]) -> str:
     Menyusun prompt data inspeksi yang terstruktur rapi untuk dianalisis LLM.
     [OPTIMASI #2] Dilengkapi grounding instruction eksplisit.
     """
-    summary = inspection_data.get("summary_360", {})
+    summary = inspection_data.get("inspection_summary", {})
     geometry = inspection_data.get("opencv_geometry_inspection", {})
     grading = inspection_data.get("final_grading_decision", {})
     total_angles = inspection_data.get("total_angles", 1)
@@ -247,13 +247,13 @@ def build_inspection_prompt(inspection_data: Dict[str, Any]) -> str:
     prompt = f"""Tolong susun interpretasi naratif audit mutu telur berikut berdasarkan standar SNI 3926:2023:
 
 [DATA HASIL INSPEKSI COMPUTER VISION]
-1. CANGKANG LUAR (YOLOv8 360° Inspection):
-   - Total Sudut Diperiksa: {total_angles} sudut pandang
+1. CANGKANG LUAR (YOLOv8-seg Inspection):
+   - Total Citra Diperiksa: {total_angles} citra
    - Kesimpulan Dominan: {summary.get('dominant_defect', 'good').upper()}
    - Keyakinan Deteksi: {summary.get('confidence', 1.0) * 100:.1f}%
    - Cacat Retak: {'DITEMUKAN RETAK' if summary.get('has_crack') else 'Bebas Retak (Utuh)'}
    - Cacat Kotoran: {'DITEMUKAN NODA KOTORAN' if summary.get('has_dirt') else 'Bersih'}
-   - Rincian Sudut: {summary.get('notes', '-')}
+   - Rincian Inspeksi: {summary.get('notes', '-')}
 
 2. GEOMETRI & BOBOT (OpenCV Measurement):
    - Dimensi: Panjang {geometry.get('length_mm', 0)} mm, Lebar {geometry.get('width_mm', 0)} mm
@@ -344,7 +344,7 @@ def safety_post_filter(llm_output: str, inspection_data: Optional[Dict] = None) 
         return llm_output
 
     output_lower = llm_output.lower()
-    summary = inspection_data.get("summary_360", {})
+    summary = inspection_data.get("inspection_summary", {})
     has_crack = summary.get("has_crack", False)
 
     # Jika telur retak tapi LLM bilang aman dimakan tanpa syarat
@@ -532,14 +532,14 @@ def chat_with_gemini(
     context_str = ""
     actual_grade = ""
     if inspection_context:
-        summary = inspection_context.get("summary_360", {})
+        summary = inspection_context.get("inspection_summary", {})
         grading = inspection_context.get("final_grading_decision", {})
         geo = inspection_context.get("opencv_geometry_inspection", {})
         actual_grade = grading.get("grade", "")
         context_str = (
             f"[DATA TELUR SAAT INI YANG SEDANG DIINSPEKSI]\n"
             f"- Vonis Grade Akhir: {grading.get('grade', 'Belum dianalisis')}\n"
-            f"- Cacat Cangkang (YOLO 360°): {summary.get('dominant_defect', 'unknown').upper()} "
+            f"- Cacat Cangkang (YOLOv8-seg): {summary.get('dominant_defect', 'unknown').upper()} "
             f"(Confidence: {summary.get('confidence', 1.0) * 100:.1f}%, Catatan: {summary.get('notes', '-')})\n"
             f"- Dimensi & Bentuk (OpenCV): {geo.get('length_mm', 0)}x{geo.get('width_mm', 0)} mm, "
             f"Shape Index (ESI): {geo.get('esi_percentage', 0)}% ({geo.get('shape_status', '-')})\n"
@@ -653,7 +653,7 @@ def chat_with_gemini(
         reason = grading.get("reason", "Cangkang utuh dan bersih")
         action = grading.get("hardware_sorting_action", "Kemas ke wadah standar")
         geo = inspection_context.get("opencv_geometry_inspection", {})
-        summary = inspection_context.get("summary_360", {})
+        summary = inspection_context.get("inspection_summary", {})
 
         reply = (
             f"Data hasil inspeksi telur aktif saat ini:\n\n"
@@ -791,7 +791,7 @@ def chat_with_gemini(
     if inspection_context and any(w in q_lower for w in ["aman", "konsumsi", "makan"]):
         grading = inspection_context.get("final_grading_decision", {})
         grade = grading.get("grade", "Mutu I (Grade A)")
-        summary = inspection_context.get("summary_360", {})
+        summary = inspection_context.get("inspection_summary", {})
 
         if "III" in grade or "reject" in grade.lower() or summary.get("has_crack"):
             reply = (

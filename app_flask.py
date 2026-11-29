@@ -2,7 +2,7 @@
 ================================================================================
 SERVER REST API SISTEM GRADING & KLASIFIKASI TELUR OTOMATIS
 Framework: Flask (Python Web Microframework)
-Integrasi: YOLOv8-seg (Instance Segmentation 360°) + OpenCV (Geometri) + LLM (Google Gemini)
+Integrasi: YOLOv8-seg (Instance Segmentation) + OpenCV (Geometri) + LLM (Google Gemini)
 Model LLM: Google Gemini (gemini-3.5-flash)
 Standar Acuan: SNI 3926:2023 (Telur Ayam Konsumsi)
 ================================================================================
@@ -228,7 +228,7 @@ def predict():
         best_shape_result: Optional[Dict[str, Any]] = None
         valid_egg_count = 0
 
-        # 3. Proses tiap sudut citra
+        # 3. Proses tiap citra
         for idx, upload in enumerate(uploaded_files, start=1):
             contents = upload.read()
             pil_img = Image.open(io.BytesIO(contents)).convert("RGB")
@@ -263,7 +263,7 @@ def predict():
                 # Citra bukan telur ayam konsumsi (misal: screenshot software, gambar acak, benda asing)
                 angles_results.append({
                     "angle_index": idx,
-                    "filename": upload.filename or f"sudut_{idx}.jpg",
+                    "filename": upload.filename or f"citra_{idx}.jpg",
                     "detected_class": "not_egg",
                     "confidence": 0.0,
                     "total_detections": 0,
@@ -434,7 +434,7 @@ def predict():
                     "bbox_xyxy": [bx1, by1, bx2, by2]
                 }]
 
-            # Agregasi statistik 360 derajat
+            # Agregasi statistik seluruh citra
             if angle_dominant == "cracked":
                 has_crack = True
                 if angle_max_conf > crack_conf:
@@ -450,7 +450,7 @@ def predict():
 
             angles_results.append({
                 "angle_index": idx,
-                "filename": upload.filename or f"sudut_{idx}.jpg",
+                "filename": upload.filename or f"citra_{idx}.jpg",
                 "detected_class": angle_dominant,
                 "confidence": round(angle_max_conf, 4),
                 "total_detections": len(detections),
@@ -481,7 +481,7 @@ def predict():
                 "status": "not_egg",
                 "is_egg": False,
                 "total_angles": len(uploaded_files),
-                "summary_360": {
+                "inspection_summary": {
                     "dominant_defect": "unknown",
                     "confidence": 0.0,
                     "notes": "Objek bukan telur ayam atau cangkang telur tidak terdeteksi secara jelas.",
@@ -515,19 +515,19 @@ def predict():
                 }
             }), 200
 
-        # 5. Kesimpulan multi-angle 360 derajat untuk telur valid
+        # 5. Kesimpulan inspeksi seluruh citra untuk telur valid
         if has_crack:
-            dominant_defect_360 = "cracked"
-            final_conf_360 = crack_conf
-            note_360 = f"Retak terdeteksi pada sudut cangkang: {', '.join([f'Sudut {i}' for i in crack_angles])}"
+            dominant_defect = "cracked"
+            final_conf = crack_conf
+            inspection_note = f"Retak terdeteksi pada citra: {', '.join([f'Citra {i}' for i in crack_angles])}"
         elif has_dirt:
-            dominant_defect_360 = "dirt"
-            final_conf_360 = dirt_conf
-            note_360 = f"Kotoran cangkang terdeteksi pada sudut: {', '.join([f'Sudut {i}' for i in dirt_angles])}"
+            dominant_defect = "dirt"
+            final_conf = dirt_conf
+            inspection_note = f"Kotoran cangkang terdeteksi pada citra: {', '.join([f'Citra {i}' for i in dirt_angles])}"
         else:
-            dominant_defect_360 = "good"
-            final_conf_360 = round(float(np.mean(good_confs)) if good_confs else 0.985, 4)
-            note_360 = f"Semua {valid_egg_count} sudut cangkang terdeteksi bersih dan utuh (360°)"
+            dominant_defect = "good"
+            final_conf = round(float(np.mean(good_confs)) if good_confs else 0.985, 4)
+            inspection_note = f"Semua {valid_egg_count} citra cangkang terdeteksi bersih dan utuh"
 
         # 6. Evaluasi SNI 3926:2023
         if best_shape_result is None:
@@ -541,8 +541,8 @@ def predict():
             }
 
         grading_result = evaluate_final_grade(
-            yolo_defect_class=dominant_defect_360,
-            yolo_confidence=final_conf_360,
+            yolo_defect_class=dominant_defect,
+            yolo_confidence=final_conf,
             shape_dict=best_shape_result
         )
 
@@ -551,10 +551,10 @@ def predict():
             "status": "success",
             "is_egg": True,
             "total_angles": len(uploaded_files),
-            "summary_360": {
-                "dominant_defect": dominant_defect_360,
-                "confidence": round(final_conf_360, 4),
-                "notes": note_360,
+            "inspection_summary": {
+                "dominant_defect": dominant_defect,
+                "confidence": round(final_conf, 4),
+                "notes": inspection_note,
                 "has_crack": has_crack,
                 "has_dirt": has_dirt
             },
@@ -593,8 +593,8 @@ def predict():
                     "final_grade": final_grade_str,
                     "grade_code": grade_code_str,
                     "gate": gate_num,
-                    "dominant_defect": dominant_defect_360,
-                    "confidence": round(float(final_conf_360 * 100), 1),
+                    "dominant_defect": dominant_defect,
+                    "confidence": round(float(final_conf * 100), 1),
                     "shape_index": round(float(best_shape_result.get("shape_index_si", 0.0)), 2),
                     "weight_estimate_g": round(float(best_shape_result.get("weight_estimate_gram", 0.0)), 2),
                     "sorting_action": grading_result.get("sorting_action", ""),
