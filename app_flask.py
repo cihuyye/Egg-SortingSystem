@@ -691,14 +691,6 @@ def run_inspection_pipeline(
         else:
             good_confs.append(angle_max_conf)
 
-            angles_results.append({
-                "angle_index": idx,
-                "filename": upload.filename or f"citra_{idx}.jpg",
-                "detected_class": angle_dominant,
-                "confidence": round(angle_max_conf, 4),
-                "total_detections": len(detections),
-                "detections": detections
-            })
         angles_results.append({
             "angle_index": idx,
             "filename": fname or f"sudut_{idx}.jpg",
@@ -709,64 +701,6 @@ def run_inspection_pipeline(
             "preprocessed_image": preprocessed_b64,
             "lighting_analysis": lighting_analysis
         })
-
-        # 4. Evaluasi apakah ada telur valid yang terdeteksi
-        if valid_egg_count == 0:
-            if FIREBASE_AVAILABLE and firebase_db_ref:
-                try:
-                    not_egg_payload = {
-                        "is_egg": False,
-                        "final_grade": "BUKAN TELUR",
-                        "grade_code": "NOT_EGG",
-                        "gate": 0,
-                        "dominant_defect": "unknown",
-                        "confidence": 0.0,
-                        "shape_index": 0.0,
-                        "weight_estimate_g": 0.0,
-                        "sorting_action": "Bukan Telur: Objek diabaikan",
-                        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
-                    }
-                    firebase_db_ref.child("current_sorting").set(not_egg_payload)
-                except Exception:
-                    pass
-
-            return jsonify({
-                "status": "not_egg",
-                "is_egg": False,
-                "total_angles": len(uploaded_files),
-                "inspection_summary": {
-                    "dominant_defect": "unknown",
-                    "confidence": 0.0,
-                    "notes": "Objek bukan telur ayam atau cangkang telur tidak terdeteksi secara jelas.",
-                    "has_crack": False,
-                    "has_dirt": False
-                },
-                "angles": angles_results,
-                "opencv_geometry_inspection": {
-                    "length_mm": 0,
-                    "width_mm": 0,
-                    "esi_percentage": 0,
-                    "shape_status": "Bukan Telur",
-                    "estimated_weight_gram": 0,
-                    "size_category": "Tidak Terdeteksi"
-                },
-                "final_grading_decision": {
-                    "grade": "BUKAN TELUR",
-                    "grade_code": "NOT_EGG",
-                    "yolo_primary_factor": "Objek Tidak Dikenali Sebagai Telur Ayam",
-                    "reason": "Citra yang diunggah tidak memenuhi morfologi fisik cangkang, kontur elipsoid, dan warna cangkang telur ayam konsumsi.",
-                    "hardware_sorting_action": "Bypass / Peringatan: Letakkan telur ayam di atas konveyor inspeksi",
-                    "size_info": "Tidak Terdeteksi",
-                    "standard_reference": "SNI 3926:2023 (Telur Ayam Konsumsi)"
-                },
-                "llm_interpretation": "⚠️ Peringatan Sistem: Objek pada citra yang diunggah tidak teridentifikasi sebagai telur ayam konsumsi. Morfologi geometri, kontur cangkang, atau distribusi warna citra tidak sesuai dengan standar fisik telur ayam konsumsi (SNI 3926:2023). Silakan periksa kembali objek yang diletakkan pada kamera inspeksi.",
-                "llm_metadata": {
-                    "provider": "Sistem Validasi",
-                    "model": "Egg-Morphology-Validator",
-                    "role": "Auditor Mutu SNI",
-                    "status": "rejected"
-                }
-            }), 200
     if valid_egg_count == 0:
         resp_not_egg: Dict[str, Any] = {
             "status": "not_egg",
@@ -869,40 +803,6 @@ def run_inspection_pipeline(
     if include_captured_image and captured_b64:
         response_data["captured_image"] = captured_b64
 
-        # 7. Integrasi LLM: Minta interpretasi naratif dari Google Gemini (gemini-3.5-flash)
-        custom_key = request.form.get("api_key") or request.headers.get("X-Gemini-Key")
-        llm_meta = get_llm_interpretation(response_data, custom_api_key=custom_key)
-        response_data["llm_interpretation"] = llm_meta.get("text", "")
-        response_data["llm_metadata"] = {
-            "provider": llm_meta.get("provider", "-"),
-            "model": llm_meta.get("model", "-"),
-            "role": llm_meta.get("role", "-"),
-            "status": llm_meta.get("status", "-")
-        }
-
-        # 8. Sinkronisasi Real-Time ke Firebase untuk Aktuator Konveyor ESP32
-        if FIREBASE_AVAILABLE and firebase_db_ref:
-            try:
-                final_grade_str = str(grading_result.get("final_grade", "Grade C (Reject)"))
-                grade_code_str = str(grading_result.get("grade_code", "REJECT"))
-                gate_num = 1 if grade_code_str == "MUTU_I" else (2 if grade_code_str == "MUTU_II" else 3)
-                sort_payload = {
-                    "is_egg": True,
-                    "final_grade": final_grade_str,
-                    "grade_code": grade_code_str,
-                    "gate": gate_num,
-                    "dominant_defect": dominant_defect,
-                    "confidence": round(float(final_conf * 100), 1),
-                    "shape_index": round(float(best_shape_result.get("shape_index_si", 0.0)), 2),
-                    "weight_estimate_g": round(float(best_shape_result.get("weight_estimate_gram", 0.0)), 2),
-                    "sorting_action": grading_result.get("sorting_action", ""),
-                    "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
-                }
-                firebase_db_ref.child("current_sorting").set(sort_payload)
-                firebase_db_ref.child("sorting_history").push(sort_payload)
-                print(f"[Firebase] ✅ Data sortir berhasil dikirim: {final_grade_str} (Gate {gate_num})")
-            except Exception as f_err:
-                print(f"[Firebase] ⚠️ Gagal update data sortir: {f_err}")
     llm_meta = get_llm_interpretation(response_data, custom_api_key=custom_api_key)
     response_data["llm_interpretation"] = llm_meta.get("text", "")
     response_data["llm_metadata"] = {
@@ -1229,6 +1129,9 @@ def sorter_watcher_loop():
     print("[WATCHER] 🔄 Firebase Sorter Pull-Watcher aktif memantau /sorter/status ...")
 
     while True:
+        if firebase_db_ref is None:
+            time.sleep(float(SORTER_CONFIG["poll_interval"]))
+            continue
         try:
             status_val = firebase_db_ref.child("sorter/status").get()
             if status_val == "READY_TO_CAPTURE":
