@@ -268,7 +268,7 @@ def _get_lan_ip() -> str:
 
 
 def _normalize_cam_base_url(url: str) -> str:
-    clean = str(url or "").strip().rstrip("/")
+    clean = (url or "").strip().rstrip("/")
     if not clean:
         return "http://192.168.1.11"
     if clean.endswith("/capture"):
