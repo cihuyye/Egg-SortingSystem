@@ -665,19 +665,7 @@ def run_inspection_pipeline(
                 "bbox_prep_xyxy": [prep_bx1, prep_by1, prep_bx2, prep_by2]
             }]
 
-            # Agregasi statistik seluruh citra
-            if angle_dominant == "cracked":
-                has_crack = True
-                if angle_max_conf > crack_conf:
-                    crack_conf = angle_max_conf
-                crack_angles.append(idx)
-            elif angle_dominant == "dirt":
-                has_dirt = True
-                if angle_max_conf > dirt_conf:
-                    dirt_conf = angle_max_conf
-                dirt_angles.append(idx)
-            else:
-                good_confs.append(angle_max_conf)
+        # Agregasi statistik seluruh citra
         if angle_dominant == "cracked":
             has_crack = True
             if angle_max_conf > crack_conf:
