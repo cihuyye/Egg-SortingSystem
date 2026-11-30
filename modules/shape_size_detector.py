@@ -1,141 +1,484 @@
-from typing import Any, Dict, Optional, Tuple, Union
+import math
+from typing import Any, Dict, List, Optional, Tuple, Union
 import cv2
 import numpy as np
 
-def validate_egg_candidate(img_rgb: np.ndarray, cnt: np.ndarray, total_area: int) -> Tuple[bool, Optional[Tuple], float]:
+
+def _is_studio_dark_background(gray: np.ndarray) -> bool:
+    """Deteksi cepat apakah citra sudah berlatar hitam studio (domain Egg Dataset Clean)."""
+    h, w = gray.shape[:2]
+    bw = max(4, int(0.05 * min(h, w)))
+    border_vals = np.concatenate([
+        gray[:bw, :].ravel(),
+        gray[-bw:, :].ravel(),
+        gray[:, :bw].ravel(),
+        gray[:, -bw:].ravel(),
+    ])
+    return float(np.median(border_vals)) < 12.0 and float(np.mean(border_vals < 18)) > 0.70
+
+
+def _compute_plane_detrended_lab_de(img_rgb: np.ndarray) -> np.ndarray:
+    """Hitung peta perbedaan warna Lab terhadap permukaan iluminasi kuadratik tepi gambar."""
+    h, w = img_rgb.shape[:2]
+    lab = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+
+    bw = max(6, int(0.06 * min(h, w)))
+    border_mask = np.zeros((h, w), dtype=bool)
+    border_mask[:bw, :] = True
+    border_mask[-bw:, :] = True
+    border_mask[:, :bw] = True
+    border_mask[:, -bw:] = True
+
+    ys_b, xs_b = np.where(border_mask)
+    yn = (ys_b / max(h - 1, 1)) * 2.0 - 1.0
+    xn = (xs_b / max(w - 1, 1)) * 2.0 - 1.0
+    A = np.column_stack([np.ones_like(xn), xn, yn, xn * xn, yn * yn, xn * yn])
+
+    yy, xx = np.mgrid[0:h, 0:w]
+    yn_f = (yy / max(h - 1, 1)) * 2.0 - 1.0
+    xn_f = (xx / max(w - 1, 1)) * 2.0 - 1.0
+    Af = np.stack([np.ones_like(xn_f), xn_f, yn_f, xn_f * xn_f, yn_f * yn_f, xn_f * yn_f], axis=-1)
+
+    diff_sq = np.zeros((h, w), dtype=np.float32)
+    for c in range(3):
+        vals = lab[ys_b, xs_b, c]
+        coef, _, _, _ = np.linalg.lstsq(A, vals, rcond=None)
+        pred = np.tensordot(Af, coef, axes=([2], [0]))
+        diff_sq += (lab[:, :, c] - pred) ** 2
+    return np.sqrt(diff_sq)
+
+
+def _generate_candidate_masks(img_rgb: np.ndarray) -> Tuple[bool, List[Tuple[str, np.ndarray]]]:
+    """Hasilkan kandidat mask foreground dari latar studio atau latar nyata beragam."""
+    h, w = img_rgb.shape[:2]
+    gray = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
+
+    if _is_studio_dark_background(gray):
+        m0 = (gray > 12).astype(np.uint8) * 255
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        m0 = cv2.morphologyEx(m0, cv2.MORPH_CLOSE, k)
+        m0 = cv2.morphologyEx(m0, cv2.MORPH_OPEN, k)
+        return True, [("dark_studio", m0)]
+
+    masks: List[Tuple[str, np.ndarray]] = []
+    # 1. Plane-detrended Lab Delta-E (tahan gradasi cahaya meja kayu & keramik)
+    de = _compute_plane_detrended_lab_de(img_rgb)
+    de_u8 = np.clip(de * 2.5, 0, 255).astype(np.uint8)
+    _, m_de_otsu = cv2.threshold(de_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    masks.append(("de_otsu", m_de_otsu))
+    masks.append(("de_11", (de > 11.0).astype(np.uint8) * 255))
+    masks.append(("de_7", (de > 7.0).astype(np.uint8) * 255))
+
+    # 2. Warmth / chroma detrended (R - B) untuk telur cokelat pada latar netral/putih
+    rgb_f = img_rgb.astype(np.float32)
+    warm = rgb_f[:, :, 0] - rgb_f[:, :, 2]
+    bw = max(6, int(0.06 * min(h, w)))
+    border_w = np.concatenate([warm[:bw, :].ravel(), warm[-bw:, :].ravel()])
+    warm_pos = np.clip(warm - float(np.median(border_w)), 0, 255).astype(np.uint8)
+    _, m_warm = cv2.threshold(warm_pos, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    masks.append(("warm_otsu", m_warm))
+
+    # 3. Multi-channel Lab edge-closed floodfill (menangkap telur putih di keramik terang)
+    lab_f = cv2.cvtColor(cv2.GaussianBlur(img_rgb, (5, 5), 1.2), cv2.COLOR_RGB2LAB).astype(np.float32)
+    grad_lab = np.zeros((h, w), dtype=np.float32)
+    for ch, weight in ((0, 1.0), (1, 1.6), (2, 1.6)):
+        gx = cv2.Sobel(lab_f[:, :, ch], cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(lab_f[:, :, ch], cv2.CV_32F, 0, 1, ksize=3)
+        grad_lab += (weight * np.hypot(gx, gy)) ** 2
+    grad_norm = np.clip(np.sqrt(grad_lab) * 0.7, 0, 255).astype(np.uint8)
+    ed_lab = cv2.Canny(grad_norm, 12, 36)
+    ed_gray = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 1.2), 14, 42)
+    ed_comb = cv2.bitwise_or(ed_lab, ed_gray)
+    ed_cl = cv2.morphologyEx(ed_comb, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+    ff = ed_cl.copy()
+    mask_ff = np.zeros((h + 2, w + 2), np.uint8)
+    for sx, sy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        if ff[sy, sx] == 0:
+            cv2.floodFill(ff, mask_ff, (sx, sy), 128)
+    m_ec = np.where(ff != 128, 255, 0).astype(np.uint8)
+    m_ec = cv2.erode(m_ec, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    masks.append(("edge_closed", m_ec))
+
+    # 4. Otsu grayscale global (bright & dark)
+    _, m_bright = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    masks.append(("gray_bright", m_bright))
+    masks.append(("gray_dark", 255 - m_bright))
+
+    cleaned: List[Tuple[str, np.ndarray]] = []
+    k7 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    k5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    for name, mk in masks:
+        c = cv2.morphologyEx(mk, cv2.MORPH_CLOSE, k7)
+        c = cv2.morphologyEx(c, cv2.MORPH_OPEN, k5)
+        cleaned.append((name, c))
+    return False, cleaned
+
+
+def _compute_transverse_coverage(
+    edges_in: np.ndarray,
+    cnt_mask: np.ndarray,
+    cx: float,
+    cy: float,
+    major_vec: np.ndarray,
+    major: float,
+) -> float:
+    """Ukur kontinuitas garis melintang (celah tutup TWS lurus/lengkung) relatif terhadap lebar lokal."""
+    h, w = cnt_mask.shape[:2]
+    ang_deg = math.degrees(math.atan2(float(major_vec[1]), float(major_vec[0])))
+    M_align = cv2.getRotationMatrix2D((cx, cy), ang_deg, 1.0)
+    edges_al = cv2.warpAffine(edges_in, M_align, (w, h), flags=cv2.INTER_NEAREST)
+    mask_al = cv2.warpAffine(cnt_mask, M_align, (w, h), flags=cv2.INTER_NEAREST)
+
+    band = max(3, int(major * 0.03))
+    edges_vthick = cv2.dilate(edges_al, np.ones((band, 3), np.uint8))
+    edges_hthick = cv2.dilate(edges_al, np.ones((3, band), np.uint8))
+
+    rows, cols = np.where(mask_al > 0)
+    if len(rows) < 50:
+        return 0.0
+
+    r0, r1 = int(rows.min()), int(rows.max())
+    c0, c1 = int(cols.min()), int(cols.max())
+    max_cov = 0.0
+
+    mc0, mc1 = c0 + int(0.18 * (c1 - c0)), c1 - int(0.18 * (c1 - c0))
+    for col in range(mc0, mc1 + 1, 2):
+        m_col = mask_al[:, col] > 0
+        w_col = int(np.count_nonzero(m_col))
+        if w_col >= 20:
+            cov = int(np.count_nonzero((edges_hthick[:, col] > 0) & m_col)) / w_col
+            if cov > max_cov:
+                max_cov = cov
+
+    mr0, mr1 = r0 + int(0.18 * (r1 - r0)), r1 - int(0.18 * (r1 - r0))
+    for row in range(mr0, mr1 + 1, 2):
+        m_row = mask_al[row, :] > 0
+        w_row = int(np.count_nonzero(m_row))
+        if w_row >= 20:
+            cov = int(np.count_nonzero((edges_vthick[row, :] > 0) & m_row)) / w_row
+            if cov > max_cov:
+                max_cov = cov
+
+    return float(max_cov)
+
+
+def _evaluate_egg_candidate_detailed(
+    img_rgb: np.ndarray,
+    cnt: np.ndarray,
+    total_area: int,
+    is_studio_dark: bool = False,
+) -> Tuple[bool, Optional[Tuple], float, Dict[str, Any]]:
     """
-    Validasi ilmiah tingkat tinggi morfologi cangkang telur ayam konsumsi:
-    1. Filter Tepi Frame: Menolak kontur yang terpotong di tepi layar kamera (misal tangan/meja/benda asing).
-    2. Proporsi Luas Kontur: 2.0% s/d 85% luas frame.
-    3. Rasio Aspek Elips: 0.55 - 0.90 (menolak lingkaran sempurna seperti bola/tutup botol dan objek pipih).
-    4. Solidity (Kecembungan cangkang): >= 0.85 (bebas lekukan tajam, siku, atau sudut lancip).
-    5. Validasi Spektrum Warna HSV: Mendeteksi rentang kromatis cangkang cokelat ras atau putih gading.
-    6. Keseragaman Tekstur: Menolak objek berpola ramai, teks, atau gambar bertekstur bising.
+    Evaluasi ketelitian tinggi berbasis kontur mentah (sebelum masking elips):
+    Menolak kasus TWS (lurus/lengkung lid seam, kotak membulat, warna hitam/biru/plastik),
+    tangkapan layar UI/teks, tangan/benda terpotong tepi, serta bayangan buram non-objek.
     """
     h_orig, w_orig = img_rgb.shape[:2]
-    area = cv2.contourArea(cnt)
-    if area < (0.018 * total_area) or area > (0.85 * total_area) or len(cnt) < 5:
-        return False, None, 0.0
+    area = float(cv2.contourArea(cnt))
+    if area < (0.015 * total_area) or area > (0.85 * total_area) or len(cnt) < 5:
+        return False, None, 0.0, {"reason": "luas_kontur_tidak_wajar"}
 
-    # 1. FILTER TEPI LAYAR: Tolak kontur yang menyentuh pinggir layar kamera (misal tangan/jari/objek terpotong)
-    x_min, y_min = np.min(cnt[:, 0, 0]), np.min(cnt[:, 0, 1])
-    x_max, y_max = np.max(cnt[:, 0, 0]), np.max(cnt[:, 0, 1])
-    if x_min <= 2 or y_min <= 2 or x_max >= w_orig - 3 or y_max >= h_orig - 3:
-        return False, None, 0.0
+    perim = float(cv2.arcLength(cnt, True))
+    if perim <= 10.0:
+        return False, None, 0.0, {"reason": "perimeter_terlalu_kecil"}
 
     try:
+        cnt_mask = np.zeros((h_orig, w_orig), dtype=np.uint8)
+        cv2.drawContours(cnt_mask, [cnt], -1, 255, -1)
+
+        # 1. BORDER CLIPPING CHECK: hitung piksel keliling yang menyentuh tepi frame
+        rim_mask = cv2.morphologyEx(cnt_mask, cv2.MORPH_GRADIENT, np.ones((3, 3), dtype=np.uint8)) > 0
+        border_band = np.zeros((h_orig, w_orig), dtype=bool)
+        border_band[:3, :] = True
+        border_band[-3:, :] = True
+        border_band[:, :3] = True
+        border_band[:, -3:] = True
+        touch_px_frac = float(np.count_nonzero(rim_mask & border_band)) / max(float(np.count_nonzero(rim_mask)), 1.0)
+        if touch_px_frac > 0.03:
+            return False, None, 0.0, {"reason": f"menyentuh_tepi_frame ({touch_px_frac:.2f})"}
+
+        # 2. MORFOLOGI ELIPS, KOTAK PEMBATAS & ROUNDNESS
         ellipse = cv2.fitEllipse(cnt)
         (cx, cy), (ax1, ax2), angle = ellipse
         minor = min(ax1, ax2)
         major = max(ax1, ax2)
+        if minor < 12.0 or major < 16.0:
+            return False, None, 0.0, {"reason": "dimensi_elips_terlalu_kecil"}
 
-        if minor <= 0 or major <= 0:
-            return False, None, 0.0
-
-        # 2. RASIO ASPEK: Telur tidak pernah bulat sempurna (> 0.90) dan tidak pipih (< 0.55)
         aspect_ratio = minor / major
-        if not (0.55 <= aspect_ratio <= 0.90):
-            return False, None, 0.0
+        if not (0.53 <= aspect_ratio <= 0.955):
+            return False, None, 0.0, {"reason": f"rasio_aspek_non_telur ({aspect_ratio:.3f})"}
 
-        # 3. SOLIDITY: Perbandingan luas kontur terhadap convex hull (kecembungan)
+        circularity = (4.0 * math.pi * area) / (perim * perim)
+        if circularity < 0.72:
+            return False, None, 0.0, {"reason": f"circularity_rendah ({circularity:.3f})"}
+
         hull = cv2.convexHull(cnt)
-        hull_area = cv2.contourArea(hull)
-        if hull_area <= 0:
-            return False, None, 0.0
+        hull_area = float(cv2.contourArea(hull))
+        if hull_area <= 0.0:
+            return False, None, 0.0, {"reason": "hull_tidak_valid"}
         solidity = area / hull_area
-        if solidity < 0.84:
-            return False, None, 0.0
+        if solidity < 0.89:
+            return False, None, 0.0, {"reason": f"solidity_rendah ({solidity:.3f})"}
 
-        # 4. VALIDASI WARNA KROMATIK HSV & RGB CANGKANG TELUR
-        mask_single = np.zeros((h_orig, w_orig), dtype=np.uint8)
-        cv2.drawContours(mask_single, [cnt], -1, 255, -1)
+        rect = cv2.minAreaRect(cnt)
+        rw, rh = rect[1]
+        rect_area = float(rw * rh)
+        rect_fill = area / rect_area if rect_area > 0 else 0.0
+        # Telur oval berada di ~pi/4 (0.785); kotak/TWS membulat >= 0.85
+        if not (0.715 <= rect_fill <= 0.842):
+            return False, None, 0.0, {"reason": f"bentuk_kotak_atau_non_oval (rect_fill={rect_fill:.3f})"}
+
+        ell_mask = np.zeros((h_orig, w_orig), dtype=np.uint8)
+        cv2.ellipse(ell_mask, ellipse, 255, -1)
+        inter = np.count_nonzero((ell_mask > 0) & (cnt_mask > 0))
+        union = np.count_nonzero((ell_mask > 0) | (cnt_mask > 0))
+        ell_iou = inter / union if union > 0 else 0.0
+        if ell_iou < 0.87:
+            return False, None, 0.0, {"reason": f"kesesuaian_elips_rendah (iou={ell_iou:.3f})"}
+
+        # 3. PROFIL TAPER UJUNG TELUR (menolak kotak membulat / kapsul ujung datar)
+        pts = cnt[:, 0, :].astype(np.float32)
+        mean_pt = pts.mean(axis=0)
+        cov = np.cov((pts - mean_pt).T)
+        _, eigvecs = np.linalg.eigh(cov)
+        major_vec = eigvecs[:, 1]
+        minor_vec = eigvecs[:, 0]
+        ys_m, xs_m = np.where(cnt_mask > 0)
+        m_pts = np.stack([xs_m, ys_m], axis=1).astype(np.float32) - mean_pt
+        proj_c = (pts - mean_pt) @ major_vec
+        L_span = float(proj_c.max() - proj_c.min())
+        t_mid = 0.5 * float(proj_c.min() + proj_c.max())
+        u_coord = m_pts @ major_vec - t_mid
+        v_coord = m_pts @ minor_vec
+        v_span = float(np.percentile(v_coord, 99.5) - np.percentile(v_coord, 0.5)) if len(v_coord) > 20 else minor
+
+        def _width_at(frac: float) -> float:
+            sel = v_coord[np.abs(u_coord - frac * (L_span * 0.5)) <= max(2.0, L_span * 0.03)]
+            if len(sel) < 3:
+                return 0.0
+            return float((sel.max() - sel.min()) / max(v_span, 1.0))
+
+        w50 = max(_width_at(0.5), _width_at(-0.5))
+        w75 = max(_width_at(0.75), _width_at(-0.75))
+        if w75 > 0.88 and w50 > 0.96:
+            return False, None, 0.0, {"reason": f"ujung_datar_kotak (w50={w50:.2f}, w75={w75:.2f})"}
+
+        # 4. KONTRAS BATAS FISIK OBJEK (menolak bayangan/pantulan buram tanpa tepi jelas)
+        gray = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
+        grad_x = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+        grad_y = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+        grad = np.hypot(grad_x, grad_y)
+        ring7 = cv2.dilate(cnt_mask, np.ones((7, 7), np.uint8)) - cv2.erode(cnt_mask, np.ones((7, 7), np.uint8))
+        bg75 = float(np.percentile(grad[ring7 > 0], 75)) if np.any(ring7 > 0) else 0.0
+        if not is_studio_dark and bg75 < 10.0:
+            return False, None, 0.0, {"reason": f"tepi_objek_terlalu_buram (bg75={bg75:.1f})"}
+
+        # 5. VALIDASI WARNA ALAMI CANGKANG & BAYANGAN 3D DI AREA TEREROSI
+        k_er = max(5, int(minor * 0.08) | 1)
+        inner_mask = cv2.erode(cnt_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_er, k_er)))
+        if np.count_nonzero(inner_mask) < 100:
+            inner_mask = cnt_mask
 
         hsv = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2HSV)
-        h_val, s_val, v_val = cv2.mean(hsv, mask=mask_single)[:3]
+        h_val, s_val, v_val = cv2.mean(hsv, mask=inner_mask)[:3]
+        r_val, g_val, b_val = cv2.mean(img_rgb, mask=inner_mask)[:3]
 
-        # Cangkang cokelat ras: Hue 3-38 (kuning-oranye-cokelat), Saturasi 16-205, Kecerahan >= 40
-        # Cangkang putih: Saturasi rendah <= 45, Kecerahan tinggi >= 95
-        is_brown_egg = (3 <= h_val <= 38) and (16 <= s_val <= 205) and (v_val >= 40)
-        is_white_egg = (s_val <= 45) and (v_val >= 95)
-
+        is_brown_egg = (
+            (3.0 <= h_val <= 28.0)
+            and (s_val >= 28.0)
+            and (v_val >= 85.0)
+            and ((r_val - b_val) >= 15.0)
+            and ((r_val - g_val) >= 5.0)
+            and ((g_val - b_val) >= 2.0)
+        )
+        is_white_egg = (
+            (s_val <= 48.0)
+            and (v_val >= 140.0)
+            and ((r_val - b_val) >= -4.0)
+            and ((r_val - g_val) >= -6.0)
+        )
         if not (is_brown_egg or is_white_egg):
-            return False, None, 0.0
+            return False, None, 0.0, {
+                "reason": f"warna_non_telur (H={h_val:.1f}, S={s_val:.1f}, V={v_val:.1f}, R-B={r_val - b_val:.1f})"
+            }
 
-        # 5. KESERAGAMAN TEKSTUR: Menolak objek bercorak ramai / bergambar / wajah / teks
-        _, std_rgb = cv2.meanStdDev(img_rgb, mask=mask_single)
-        if np.mean(std_rgb) > 58.0:
-            return False, None, 0.0
+        gray_inner = gray[inner_mask > 0]
+        gray_std = float(np.std(gray_inner)) if len(gray_inner) else 0.0
+        if gray_std < 8.0:
+            return False, None, 0.0, {"reason": f"permukaan_datar_tanpa_shading_3d (std={gray_std:.1f})"}
 
-        score = area * solidity
-        return True, ellipse, score
+        _, std_rgb = cv2.meanStdDev(img_rgb, mask=inner_mask)
+        if float(np.mean(std_rgb)) > 62.0:
+            return False, None, 0.0, {"reason": f"tekstur_terlalu_ramai (std_rgb={float(np.mean(std_rgb)):.1f})"}
 
-    except Exception:
-        return False, None, 0.0
+        # 6. FILTER TEKS/UI/GRAFIK ARTIFISIAL INTERNAL
+        # Gunakan erosi lebih dalam untuk latar studio hitam agar transisi tepi feathering
+        # preprocessing tidak dihitung (artefak ellipse masking, bukan teks UI)
+        if is_studio_dark:
+            k_deep = max(9, int(minor * 0.14) | 1)
+            deep_mask = cv2.erode(cnt_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_deep, k_deep)))
+            if np.count_nonzero(deep_mask) < 100:
+                deep_mask = inner_mask
+        else:
+            deep_mask = inner_mask
+
+        lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F, ksize=3))
+        lap_deep = lap[deep_mask > 0]
+        lap_p99 = float(np.percentile(lap_deep, 99)) if len(lap_deep) else 0.0
+        strong_edge_frac = float(np.mean(lap_deep > 35.0)) if len(lap_deep) else 0.0
+        # UI/teks memiliki KEDUANYA: banyak tepi kuat (se) DAN sangat tajam (lap_p99 tinggi)
+        # Retakan telur nyata memiliki lap_p99 tinggi tetapi se rendah (garis tunggal tipis)
+        # Feathering tepi preprocessing memiliki se tinggi di ring tipis tetapi inner deep rendah
+        if (lap_p99 > 250.0 and strong_edge_frac > 0.08) or strong_edge_frac > 0.22:
+            return False, None, 0.0, {
+                "reason": f"teks_atau_grafik_ui_terdeteksi (lap_p99={lap_p99:.1f}, se={strong_edge_frac:.3f})"
+            }
+
+        # 7. DETEKSI GARIS SAMBUNGAN PABRIKAN (TWS LID SEAM / ENGSEL)
+        blur5 = cv2.GaussianBlur(gray, (5, 5), 1.0)
+        ed5 = cv2.Canny(blur5, 35, 100)
+        k_er_seam = max(5, int(minor * 0.10) | 1)
+        seam_inner = cv2.erode(cnt_mask, np.ones((k_er_seam, k_er_seam), np.uint8))
+        if np.count_nonzero(seam_inner) < 80:
+            seam_inner = inner_mask
+        ed5_in = cv2.bitwise_and(ed5, seam_inner)
+
+        lines = cv2.HoughLinesP(
+            ed5_in,
+            1,
+            np.pi / 180.0,
+            threshold=max(16, int(minor * 0.28)),
+            minLineLength=max(16, int(minor * 0.42)),
+            maxLineGap=4,
+        )
+        max_line_frac = 0.0
+        if lines is not None and len(lines) > 0:
+            arr = lines.reshape(-1, 4)
+            lens = np.hypot(arr[:, 2] - arr[:, 0], arr[:, 3] - arr[:, 1])
+            max_line_frac = float(lens.max() / max(minor, 1.0))
+        if max_line_frac >= 0.42:
+            return False, None, 0.0, {"reason": f"garis_sambungan_mekanis_terdeteksi (mlf={max_line_frac:.3f})"}
+
+        # Pada objek putih/netral halus (khas casing TWS AirPods/Buds dengan celah lengkung), cek kontinuitas celah halus
+        trans_cov5 = _compute_transverse_coverage(ed5_in, cnt_mask, cx, cy, major_vec, major)
+        if trans_cov5 >= 0.72 and (is_white_egg or (r_val - b_val) < 35.0):
+            return False, None, 0.0, {"reason": f"celah_tutup_lengkung_tws (tc5={trans_cov5:.3f})"}
+
+        if is_white_egg:
+            ed3_in = cv2.bitwise_and(cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 35, 110), seam_inner)
+            trans_cov3 = _compute_transverse_coverage(ed3_in, cnt_mask, cx, cy, major_vec, major)
+            if trans_cov3 >= 0.72:
+                return False, None, 0.0, {"reason": f"celah_tutup_halus_putih (tc3={trans_cov3:.3f})"}
+
+        shape_fit = (ell_iou ** 2) * solidity * max(0.2, 1.0 - abs(rect_fill - 0.785) * 4.0)
+        score = area * shape_fit * max(0.2, 1.0 - touch_px_frac * 5.0)
+        details = {
+            "aspect_ratio": round(aspect_ratio, 4),
+            "solidity": round(solidity, 4),
+            "rect_fill": round(rect_fill, 4),
+            "ell_iou": round(ell_iou, 4),
+            "circularity": round(circularity, 4),
+            "gray_std": round(gray_std, 2),
+            "max_line_frac": round(max_line_frac, 4),
+            "shell_tone": "brown" if is_brown_egg else "white",
+        }
+        return True, ellipse, float(score), details
+
+    except Exception as exc:
+        return False, None, 0.0, {"reason": f"exception:{exc}"}
 
 
-def measure_egg_shape_and_size(image_np: np.ndarray, base_px_to_mm: float = 0.135) -> Optional[Dict[str, Any]]:
+def validate_egg_candidate(img_rgb: np.ndarray, cnt: np.ndarray, total_area: int) -> Tuple[bool, Optional[Tuple], float]:
+    """
+    Validasi ilmiah morfologi cangkang telur ayam konsumsi (backwards-compatible wrapper):
+    Menolak TWS, benda bersudut/kotak, screenshot UI, tangan/terpotong frame, dan warna non-cangkang.
+    """
+    ok, ellipse, score, _ = _evaluate_egg_candidate_detailed(img_rgb, cnt, total_area)
+    return ok, ellipse, score
+
+
+def _extract_best_egg_candidate(
+    img_rgb: np.ndarray,
+) -> Tuple[bool, Optional[np.ndarray], Optional[Tuple], float, Dict[str, Any]]:
+    """
+    Cari kandidat telur terbaik lintas beberapa hipotesis segmentasi latar belakang
+    dan validasi bentuk mentah sebelum masking elips.
+    """
+    h, w = img_rgb.shape[:2]
+    total_area = h * w
+    is_studio_dark, masks = _generate_candidate_masks(img_rgb)
+
+    best_valid: Optional[Tuple[float, np.ndarray, Tuple, str, Dict[str, Any]]] = None
+    fallback_rejected: Optional[Tuple[float, str]] = None
+
+    for mask_name, mk in masks:
+        contours, _ = cv2.findContours(mk, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            continue
+        for cnt in sorted(contours, key=cv2.contourArea, reverse=True)[:3]:
+            area = float(cv2.contourArea(cnt))
+            if area < (0.015 * total_area) or len(cnt) < 5:
+                continue
+            ok, ellipse, score, details = _evaluate_egg_candidate_detailed(
+                img_rgb, cnt, total_area, is_studio_dark=is_studio_dark
+            )
+            if ok and ellipse is not None:
+                if best_valid is None or score > best_valid[0]:
+                    best_valid = (score, cnt, ellipse, mask_name, details)
+            else:
+                reason = details.get("reason", "kontur_tidak_valid")
+                if fallback_rejected is None or area > fallback_rejected[0]:
+                    fallback_rejected = (area, f"[{mask_name}] {reason}")
+
+    if best_valid is not None:
+        score, cnt, ellipse, mask_name, details = best_valid
+        details = {**details, "mask_source": mask_name, "is_studio_dark": is_studio_dark}
+        return True, cnt, ellipse, score, details
+
+    return False, None, None, 0.0, {
+        "reject_reason": fallback_rejected[1] if fallback_rejected else "objek_telur_tidak_ditemukan",
+        "is_studio_dark": is_studio_dark,
+    }
+
+
+def measure_egg_shape_and_size(
+    image_np: np.ndarray,
+    base_px_to_mm: float = 0.135,
+    is_normalized: bool = False,
+) -> Optional[Dict[str, Any]]:
     """
     Mengukur dimensi panjang, lebar, dan Egg Shape Index (ESI/SI) telur
     berdasarkan standar SNI 3926:2023 (Tabel 1 & Pasal 4.2).
-    Dilengkapi filter anti-objek-palsu (validasi morfologi cangkang & batas fisik wajar).
+    Dilengkapi filter anti-objek-palsu berbasis multi-segmentasi dan validasi kontur mentah.
     """
     h_orig, w_orig = image_np.shape[:2]
     if h_orig < 60 or w_orig < 60:
         return None
 
-    # 1. Normalisasi resolusi citra ke ukuran standar konveyor (640px)
+    # 1. Normalisasi resolusi citra ke ukuran standar 640px
     standard_dim = 640.0
     scale_factor = standard_dim / max(h_orig, w_orig)
     new_w = max(10, int(w_orig * scale_factor))
     new_h = max(10, int(h_orig * scale_factor))
     img_scaled = cv2.resize(image_np, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
-    gray = cv2.cvtColor(img_scaled, cv2.COLOR_RGB2GRAY)
-    blurred = cv2.GaussianBlur(gray, (7, 7), 0)
-
-    # Adaptive Otsu Thresholding
-    _, thresh = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-
-    corners = [float(gray[0, 0]), float(gray[0, -1]), float(gray[-1, 0]), float(gray[-1, -1])]
-    is_bright_bg = np.mean(corners) > 100
-    if is_bright_bg:
-        thresh = cv2.bitwise_not(thresh)
-
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    thresh = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel)
-
-    contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
+    ok, _, best_ellipse_scaled, _, details = _extract_best_egg_candidate(img_scaled)
+    if not ok or best_ellipse_scaled is None:
         return None
 
-    # Cari kontur telur yang valid secara ilmiah
-    valid_candidates = []
-    scaled_total_area = new_h * new_w
-    for cnt in contours:
-        ok, ellipse, score = validate_egg_candidate(img_scaled, cnt, scaled_total_area)
-        if ok and ellipse is not None:
-            valid_candidates.append((cnt, ellipse, score))
-
-    if not valid_candidates:
-        return None
-
-    best_cnt, best_ellipse_scaled, _ = max(valid_candidates, key=lambda c: c[2])
     (cx_s, cy_s), (ax1_s, ax2_s), angle = best_ellipse_scaled
+    minor_axis = min(ax1_s, ax2_s)
+    major_axis = max(ax1_s, ax2_s)
 
-    minor_axis = min(ax1_s, ax2_s)  # Lebar dalam skala 640px
-    major_axis = max(ax1_s, ax2_s)  # Panjang dalam skala 640px
-
-    length_mm = major_axis * base_px_to_mm
-    width_mm = minor_axis * base_px_to_mm
-
-    # Batas fisik telur ayam konsumsi (SNI 3926:2023):
-    # Panjang wajar 38 - 75 mm, Lebar wajar 28 - 55 mm
-    if not (36.0 <= length_mm <= 78.0) or not (26.0 <= width_mm <= 58.0):
-        return None
+    # Pada canvas preprocessed 640x640 (target_egg_height ~ 416px), kalibrasi skala alami ~56mm
+    eff_px_to_mm = 0.135 if is_normalized else base_px_to_mm
+    length_mm = major_axis * eff_px_to_mm
+    width_mm = minor_axis * eff_px_to_mm
 
     # Rumus SNI 3926:2023 Lampiran A.1.1.3.1: SI = (W / L) * 100
-    si = (width_mm / length_mm) * 100.0 if length_mm > 0 else 0
-    if not (58.0 <= si <= 94.0):
+    si = (width_mm / length_mm) * 100.0 if length_mm > 0 else 0.0
+    if not (53.0 <= si <= 95.5):
         return None
 
     # Standar SNI 3926:2023 Tabel 1: Normal = SI 72 sampai 76.
@@ -148,16 +491,11 @@ def measure_egg_shape_and_size(image_np: np.ndarray, base_px_to_mm: float = 0.13
     else:
         shape_status = "Abnormal / Lonjong (< 72%)"
 
-    # Estimasi volume elipsoid: V = (PI / 6) * L * W^2 (cm^3)
-    # Massa jenis rata-rata telur segar ~ 1.035 g/cm^3
+    # Estimasi volume elipsoid: V = (PI / 6) * L * W^2 (cm^3), rho ~ 1.035 g/cm^3
     l_cm = length_mm / 10.0
     w_cm = width_mm / 10.0
     vol_cm3 = (np.pi / 6.0) * l_cm * (w_cm ** 2)
     weight_gram = vol_cm3 * 1.035
-
-    # Batas bobot wajar telur ayam konsumsi (SNI 3926:2023): 28 - 85 gram
-    if not (26.0 <= weight_gram <= 88.0):
-        return None
 
     # Klasifikasi Bobot SNI 3926:2023 Pasal 4.2 (3 Kategori Resmi)
     if weight_gram < 50.0:
@@ -167,11 +505,10 @@ def measure_egg_shape_and_size(image_np: np.ndarray, base_px_to_mm: float = 0.13
     else:
         size_category = "Besar (> 60g)"
 
-    # Petakan kembali elips ke koordinat citra asli
     orig_ellipse = (
         (float(cx_s / scale_factor), float(cy_s / scale_factor)),
         (float(ax1_s / scale_factor), float(ax2_s / scale_factor)),
-        float(angle)
+        float(angle),
     )
 
     return {
@@ -183,7 +520,8 @@ def measure_egg_shape_and_size(image_np: np.ndarray, base_px_to_mm: float = 0.13
         "estimated_weight_gram": round(weight_gram, 2),
         "size_category": size_category,
         "standard_reference": "SNI 3926:2023 Tabel 1 & Pasal 4.2",
-        "ellipse_orig": orig_ellipse
+        "ellipse_orig": orig_ellipse,
+        "validation_details": details,
     }
 
 
@@ -200,7 +538,6 @@ def get_clean_egg_canvas(img_rgb: np.ndarray, ellipse_orig: Optional[Tuple] = No
     corners = [float(gray[0, 0]), float(gray[0, -1]), float(gray[-1, 0]), float(gray[-1, -1])]
     is_bright_bg = np.mean(corners) > 85
 
-    # Jika latar belakang terang atau lantai keramik dan elips tersedia: mask latar luar
     if is_bright_bg and ellipse_orig is not None:
         egg_mask = np.zeros((h_orig, w_orig), dtype=np.uint8)
         cv2.ellipse(egg_mask, ellipse_orig, 255, -1)
@@ -222,6 +559,34 @@ def get_clean_egg_canvas(img_rgb: np.ndarray, ellipse_orig: Optional[Tuple] = No
     return canvas, scale, x_off, y_off
 
 
+def _build_fallback_canvas(
+    img_rgb: np.ndarray,
+    target_canvas: int,
+    return_transform: bool,
+    reject_reason: str,
+) -> Union[np.ndarray, Tuple[np.ndarray, Dict[str, Any]]]:
+    """Kembalikan citra fallback pada canvas target tanpa membuat elips palsu."""
+    h_orig, w_orig = img_rgb.shape[:2]
+    canvas = np.zeros((target_canvas, target_canvas, 3), dtype=np.uint8)
+    scale_fb = min(target_canvas / w_orig, target_canvas / h_orig) * 0.9
+    nw_fb = max(1, int(w_orig * scale_fb))
+    nh_fb = max(1, int(h_orig * scale_fb))
+    resized_fb = cv2.resize(img_rgb, (nw_fb, nh_fb), interpolation=cv2.INTER_LANCZOS4)
+    x_off_fb = (target_canvas - nw_fb) // 2
+    y_off_fb = (target_canvas - nh_fb) // 2
+    canvas[y_off_fb:y_off_fb + nh_fb, x_off_fb:x_off_fb + nw_fb] = resized_fb
+    if return_transform:
+        return canvas, {
+            "norm_scale": float(scale_fb),
+            "tx": float(x_off_fb),
+            "ty": float(y_off_fb),
+            "ellipse_orig": None,
+            "is_valid_raw": False,
+            "reject_reason": reject_reason,
+        }
+    return canvas
+
+
 def preprocess_egg_image(
     img_rgb: np.ndarray,
     target_canvas: int = 640,
@@ -230,88 +595,50 @@ def preprocess_egg_image(
 ) -> Union[np.ndarray, Tuple[np.ndarray, Dict]]:
     """
     Preprocessing citra telur agar sesuai dengan domain data latih YOLOv8:
-    - Segmentasi telur via HSV saturation + Otsu threshold + hole-fill
-    - fitEllipse untuk mendapatkan orientasi dan ukuran telur
+    - Multi-hipotesis segmentasi & validasi morfologi telur pada kontur mentah (sebelum masking)
+    - Jika tidak lolos validasi telur mentah, hentikan tanpa stamping elips palsu (is_valid_raw=False)
     - Affine transform: skala telur ke target_egg_height px, center di tengah canvas
     - Anti-aliased feathering mask (supersampled) + background normalisasi hitam
-    - Mengembalikan canvas RGB (target_canvas x target_canvas)
-    - Jika return_transform=True, mengembalikan juga dict transform_info
     """
     h_orig, w_orig = img_rgb.shape[:2]
+    if h_orig < 60 or w_orig < 60:
+        return _build_fallback_canvas(img_rgb, target_canvas, return_transform, "resolusi_terlalu_kecil")
 
-    # 1. Segmentasi telur: HSV saturation channel + Otsu
-    hsv = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2HSV)
-    sat = hsv[:, :, 1]
+    # 1. Validasi dan temukan kontur telur terbaik pada skala konstan <= 640px
+    std_dim = 640.0
+    work_scale = std_dim / max(h_orig, w_orig) if max(h_orig, w_orig) != int(std_dim) else 1.0
+    if work_scale != 1.0:
+        ww = max(10, int(w_orig * work_scale))
+        wh = max(10, int(h_orig * work_scale))
+        img_work = cv2.resize(img_rgb, (ww, wh), interpolation=cv2.INTER_AREA)
+    else:
+        img_work = img_rgb
 
-    # Otsu threshold pada channel saturasi
-    _, sat_mask = cv2.threshold(sat, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    ok, _, ellipse_work, _, details = _extract_best_egg_candidate(img_work)
+    if not ok or ellipse_work is None:
+        return _build_fallback_canvas(
+            img_rgb,
+            target_canvas,
+            return_transform,
+            details.get("reject_reason", "bukan_telur"),
+        )
 
-    # Cek apakah latar belakang terang (telur lebih saturated dari background)
-    gray = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
-    corners = [float(gray[0, 0]), float(gray[0, -1]), float(gray[-1, 0]), float(gray[-1, -1])]
-    is_bright_bg = np.mean(corners) > 100
-
-    # Fallback ke grayscale Otsu jika saturasi gagal
-    _, gray_mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    if is_bright_bg:
-        gray_mask = cv2.bitwise_not(gray_mask)
-
-    # Gabungkan kedua mask
-    combined_mask = cv2.bitwise_or(sat_mask, gray_mask)
-
-    # Hole-fill: morphological close + open
-    kernel_fill = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
-    combined_mask = cv2.morphologyEx(combined_mask, cv2.MORPH_CLOSE, kernel_fill)
-    combined_mask = cv2.morphologyEx(combined_mask, cv2.MORPH_OPEN, kernel_fill)
-
-    # Cari kontur terbesar (telur)
-    contours, _ = cv2.findContours(combined_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
-        # Fallback: kembalikan citra asli di-resize ke canvas
-        canvas = np.zeros((target_canvas, target_canvas, 3), dtype=np.uint8)
-        scale_fb = min(target_canvas / w_orig, target_canvas / h_orig) * 0.9
-        nw_fb = int(w_orig * scale_fb)
-        nh_fb = int(h_orig * scale_fb)
-        resized_fb = cv2.resize(img_rgb, (nw_fb, nh_fb), interpolation=cv2.INTER_LANCZOS4)
-        x_off_fb = (target_canvas - nw_fb) // 2
-        y_off_fb = (target_canvas - nh_fb) // 2
-        canvas[y_off_fb:y_off_fb + nh_fb, x_off_fb:x_off_fb + nw_fb] = resized_fb
-        if return_transform:
-            return canvas, {"norm_scale": scale_fb, "tx": float(x_off_fb), "ty": float(y_off_fb), "ellipse_orig": None}
-        return canvas
-
-    biggest = max(contours, key=cv2.contourArea)
-    if len(biggest) < 5:
-        # Tidak cukup poin untuk fitEllipse — fallback
-        canvas = np.zeros((target_canvas, target_canvas, 3), dtype=np.uint8)
-        scale_fb = min(target_canvas / w_orig, target_canvas / h_orig) * 0.9
-        nw_fb = int(w_orig * scale_fb)
-        nh_fb = int(h_orig * scale_fb)
-        resized_fb = cv2.resize(img_rgb, (nw_fb, nh_fb), interpolation=cv2.INTER_LANCZOS4)
-        x_off_fb = (target_canvas - nw_fb) // 2
-        y_off_fb = (target_canvas - nh_fb) // 2
-        canvas[y_off_fb:y_off_fb + nh_fb, x_off_fb:x_off_fb + nw_fb] = resized_fb
-        if return_transform:
-            return canvas, {"norm_scale": scale_fb, "tx": float(x_off_fb), "ty": float(y_off_fb), "ellipse_orig": None}
-        return canvas
-
-    # 2. fitEllipse pada kontur telur
-    ellipse_raw = cv2.fitEllipse(biggest)
-    (cx_raw, cy_raw), (ax1_raw, ax2_raw), angle_raw = ellipse_raw
+    # Petakan elips ke koordinat citra asli
+    cx_raw = float(ellipse_work[0][0] / work_scale)
+    cy_raw = float(ellipse_work[0][1] / work_scale)
+    ax1_raw = float(ellipse_work[1][0] / work_scale)
+    ax2_raw = float(ellipse_work[1][1] / work_scale)
+    angle_raw = float(ellipse_work[2])
     major_axis = max(ax1_raw, ax2_raw)
-
     if major_axis <= 0:
-        major_axis = max(h_orig, w_orig) * 0.6
+        return _build_fallback_canvas(img_rgb, target_canvas, return_transform, "elips_tidak_valid")
 
-    # 3. Hitung skala dan translasi affine
+    # 2. Hitung skala dan translasi affine
     norm_scale = target_egg_height / major_axis
     center_canvas = target_canvas / 2.0
-
-    # Translasi: setelah scaling, center telur harus di tengah canvas
     tx = center_canvas - cx_raw * norm_scale
     ty = center_canvas - cy_raw * norm_scale
 
-    # 4. Affine warpAffine (scale + translate, tanpa rotasi)
     M = np.array([
         [norm_scale, 0.0, tx],
         [0.0, norm_scale, ty]
@@ -324,53 +651,44 @@ def preprocess_egg_image(
         borderValue=(0, 0, 0)
     )
 
-    # 5. Anti-aliased feathering mask (supersampled 2x)
-    ss = 2  # supersampling factor
+    # 3. Anti-aliased feathering mask (supersampled 2x)
+    ss = 2
     ss_size = target_canvas * ss
     mask_ss = np.zeros((ss_size, ss_size), dtype=np.uint8)
-
-    # Transform ellipse ke canvas coordinate
     ellipse_canvas = (
         (float(cx_raw * norm_scale + tx), float(cy_raw * norm_scale + ty)),
         (float(ax1_raw * norm_scale), float(ax2_raw * norm_scale)),
-        float(angle_raw)
+        angle_raw
     )
-
-    # Supersampled ellipse
     ellipse_ss = (
         (ellipse_canvas[0][0] * ss, ellipse_canvas[0][1] * ss),
         (ellipse_canvas[1][0] * ss, ellipse_canvas[1][1] * ss),
         ellipse_canvas[2]
     )
-
     cv2.ellipse(mask_ss, (
         (int(ellipse_ss[0][0]), int(ellipse_ss[0][1])),
         (int(ellipse_ss[1][0]), int(ellipse_ss[1][1])),
         ellipse_ss[2]
     ), 255, -1)
 
-    # Downsample mask untuk anti-aliasing
     mask_aa = cv2.resize(mask_ss, (target_canvas, target_canvas), interpolation=cv2.INTER_AREA)
-
-    # Gaussian blur untuk feathering yang halus
     mask_feather = cv2.GaussianBlur(mask_aa, (7, 7), 0)
     mask_3ch = np.repeat(mask_feather[:, :, np.newaxis].astype(np.float32) / 255.0, 3, axis=2)
-
-    # 6. Apply mask: background hitam pekat
     result = (warped.astype(np.float32) * mask_3ch).astype(np.uint8)
 
-    # 7. Return
     if return_transform:
         ellipse_raw_tuple = (
-            (float(cx_raw), float(cy_raw)),
-            (float(ax1_raw), float(ax2_raw)),
-            float(angle_raw)
+            (cx_raw, cy_raw),
+            (ax1_raw, ax2_raw),
+            angle_raw
         )
         transform_info = {
             "norm_scale": float(norm_scale),
             "tx": float(tx),
             "ty": float(ty),
-            "ellipse_orig": ellipse_raw_tuple
+            "ellipse_orig": ellipse_raw_tuple,
+            "is_valid_raw": True,
+            "raw_details": details,
         }
         return result, transform_info
 

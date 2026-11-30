@@ -3,6 +3,7 @@ Modul Penghitungan Metrik Evaluasi Deteksi Objek (mAP50, mAP50-95, Precision, Re
 Mengikuti standar evaluasi COCO/VOC tanpa memerlukan dependensi C-extension pycocotools.
 """
 
+from typing import Any
 import numpy as np
 import torch
 
@@ -49,7 +50,7 @@ def compute_ap(recalls, precisions):
     return float(np.sum((x[1:] - x[:-1]) * (y[1:] + y[:-1]) / 2.0))
 
 
-def evaluate_detections(all_predictions, all_targets, iou_thresholds=None, class_ids=(1, 2)):
+def evaluate_detections(all_predictions, all_targets, iou_thresholds=None, class_ids=(1, 2)) -> dict[str, Any]:
     """
     Evaluasi performa deteksi pada seluruh dataset.
 
@@ -69,6 +70,8 @@ def evaluate_detections(all_predictions, all_targets, iou_thresholds=None, class
     results_by_iou = {iou_th: {} for iou_th in iou_thresholds}
     precisions_50 = {}
     recalls_50 = {}
+    opt_confs_50 = {}
+    low_conf_precisions_50 = {}
 
     for iou_th in iou_thresholds:
         for cls_id in class_ids:
@@ -129,26 +132,34 @@ def evaluate_detections(all_predictions, all_targets, iou_thresholds=None, class
                 if abs(iou_th - 0.50) < 1e-4:
                     precisions_50[cls_name] = 0.0
                     recalls_50[cls_name] = 0.0
+                    opt_confs_50[cls_name] = 0.0
+                    low_conf_precisions_50[cls_name] = 0.0
                 continue
 
-            # Urutkan global berdasarkan skor
+            # Urutkan global berdasarkan skor menurun
             order = np.argsort(-np.array(detected_scores))
+            scores_sorted = np.array(detected_scores)[order]
             matches = np.array(detected_matches)[order]
 
             tp_cumsum = np.cumsum(matches)
             fp_cumsum = np.cumsum(1 - matches)
 
+            eps = np.finfo(np.float64).eps
             recalls = tp_cumsum / float(num_gt)
-            precisions = tp_cumsum / np.maximum(tp_cumsum + fp_cumsum, np.finfo(np.float64).eps)
+            precisions = tp_cumsum / np.maximum(tp_cumsum + fp_cumsum, eps)
 
             ap = compute_ap(recalls, precisions)
             results_by_iou[iou_th][cls_name] = ap
 
             if abs(iou_th - 0.50) < 1e-4:
-                final_p = float(precisions[-1]) if len(precisions) > 0 else 0.0
-                final_r = float(recalls[-1]) if len(recalls) > 0 else 0.0
-                precisions_50[cls_name] = final_p
-                recalls_50[cls_name] = final_r
+                # Laporkan Precision & Recall pada titik F1-optimal (standar evaluasi Ultralytics/YOLO),
+                # bukan titik paling kiri/bawah (--eval-conf 0.05) yang penuh noise low-confidence.
+                f1_curve = (2.0 * precisions * recalls) / np.maximum(precisions + recalls, eps)
+                best_idx = int(np.argmax(f1_curve)) if len(f1_curve) > 0 else 0
+                precisions_50[cls_name] = float(precisions[best_idx]) if len(precisions) > 0 else 0.0
+                recalls_50[cls_name] = float(recalls[best_idx]) if len(recalls) > 0 else 0.0
+                opt_confs_50[cls_name] = float(scores_sorted[best_idx]) if len(scores_sorted) > 0 else 0.0
+                low_conf_precisions_50[cls_name] = float(precisions[-1]) if len(precisions) > 0 else 0.0
 
     # Hitung rata-rata mAP50 dan mAP50-95
     ap50_list = [results_by_iou[0.50][class_names_map[c]] for c in class_ids]
@@ -162,16 +173,24 @@ def evaluate_detections(all_predictions, all_targets, iou_thresholds=None, class
 
     mean_p = float(np.mean(list(precisions_50.values()))) if precisions_50 else 0.0
     mean_r = float(np.mean(list(recalls_50.values()))) if recalls_50 else 0.0
+    mean_f1 = (2.0 * mean_p * mean_r) / max(1e-7, mean_p + mean_r)
+    mean_low_p = float(np.mean(list(low_conf_precisions_50.values()))) if low_conf_precisions_50 else 0.0
 
     return {
         "mAP50": map50,
         "mAP50_95": map50_95,
         "precision": mean_p,
         "recall": mean_r,
+        "f1_score": mean_f1,
+        "low_conf_precision": mean_low_p,
+        "per_class": {c: results_by_iou[0.50][class_names_map[c]] for c in class_ids},
         "per_class_AP50": {class_names_map[c]: results_by_iou[0.50][class_names_map[c]] for c in class_ids},
         "per_class_AP50_95": {
             class_names_map[c]: float(np.mean([results_by_iou[th][class_names_map[c]] for th in iou_thresholds]))
             for c in class_ids
-        }
+        },
+        "per_class_precision": precisions_50,
+        "per_class_recall": recalls_50,
+        "per_class_opt_conf": opt_confs_50,
     }
 

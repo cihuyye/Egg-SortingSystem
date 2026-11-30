@@ -249,18 +249,20 @@ def predict():
             tx = transform_info.get("tx", 0.0)
             ty = transform_info.get("ty", 0.0)
             ellipse_raw = transform_info.get("ellipse_orig")
+            is_valid_raw = bool(transform_info.get("is_valid_raw", False))
+            reject_reason = str(transform_info.get("reject_reason", ""))
 
             detections: List[Dict[str, Any]] = []
 
-            # Validasi keberadaan morfologi telur ayam via OpenCV (citra sudah dark-background)
-            # base_px_to_mm=0.120 dikalibrasi untuk canvas preprocessed 640x640 (telur di-zoom ke ~416px)
-            shape_res = measure_egg_shape_and_size(np_img, base_px_to_mm=0.120)
-            print(f"[PREDICT] Angle {idx}: shape_res = {shape_res}")
-            is_valid_egg = (shape_res is not None and shape_res.get("is_valid_egg", False))
+            # Validasi keberadaan morfologi telur ayam pada kontur MENTAH sebelum masking elips,
+            # lalu ukur dimensi SNI pada canvas ternormalisasi (target_egg_height=416px -> ~56mm pada 0.135 mm/px)
+            shape_res = measure_egg_shape_and_size(np_img, base_px_to_mm=0.135, is_normalized=True) if is_valid_raw else None
+            print(f"[PREDICT] Angle {idx}: is_valid_raw={is_valid_raw}, reject_reason={reject_reason}, shape_res = {shape_res}")
+            is_valid_egg = is_valid_raw and (shape_res is not None and shape_res.get("is_valid_egg", False))
             print(f"[PREDICT] Angle {idx}: is_valid_egg = {is_valid_egg}")
 
             if not is_valid_egg:
-                # Citra bukan telur ayam konsumsi (misal: screenshot software, gambar acak, benda asing)
+                # Citra bukan telur ayam konsumsi (misal: TWS, kotak, tangkapan layar UI, benda asing)
                 angles_results.append({
                     "angle_index": idx,
                     "filename": upload.filename or f"citra_{idx}.jpg",
@@ -268,6 +270,7 @@ def predict():
                     "confidence": 0.0,
                     "total_detections": 0,
                     "detections": [],
+                    "validation_reason": reject_reason or "bukan_telur",
                     "error_message": "Objek bukan telur ayam atau cangkang telur tidak terdeteksi secara valid."
                 })
                 continue
