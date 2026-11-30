@@ -714,14 +714,22 @@ def detect_physical_cracks(img_rgb: np.ndarray, ellipse_orig: Tuple) -> Tuple[bo
     kernel_e = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_r, erode_r))
     mask_inner = cv2.erode(mask, kernel_e)
 
-    # Hitung rata-rata intensitas cangkang untuk adaptive threshold (retakan memiliki kontras tinggi)
-    egg_mean = float(cv2.mean(gray, mask=mask_inner)[0])
-    adaptive_thresh = max(26, int(egg_mean * 0.23))
+    # Hitung rata-rata intensitas cangkang & terapkan CLAHE lokal agar retak/penyok pada foto redup tetap terbaca
+    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+    gray_enhanced = clahe.apply(gray)
 
-    # Directional vertical blackhat khusus fraktur garis memanjang
+    egg_mean = float(cv2.mean(gray_enhanced, mask=mask_inner)[0])
+    adaptive_thresh = max(16, int(egg_mean * 0.13))
+
+    # Multi-directional blackhat (vertikal, horizontal, & isotropik) agar retakan miring/lengkung/penyok ikut terdeteksi
     k_v = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 21))
-    bh_v = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, k_v)
-    bh_egg = cv2.bitwise_and(bh_v, bh_v, mask=mask_inner)
+    k_h = cv2.getStructuringElement(cv2.MORPH_RECT, (21, 3))
+    k_e = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
+    bh_v = cv2.morphologyEx(gray_enhanced, cv2.MORPH_BLACKHAT, k_v)
+    bh_h = cv2.morphologyEx(gray_enhanced, cv2.MORPH_BLACKHAT, k_h)
+    bh_e = cv2.morphologyEx(gray_enhanced, cv2.MORPH_BLACKHAT, k_e)
+    bh_comb = np.maximum(bh_v, np.maximum(bh_h, bh_e))
+    bh_egg = cv2.bitwise_and(bh_comb, bh_comb, mask=mask_inner)
 
     _, crack_thresh = cv2.threshold(bh_egg, adaptive_thresh, 255, cv2.THRESH_BINARY)
 
@@ -729,9 +737,9 @@ def detect_physical_cracks(img_rgb: np.ndarray, ellipse_orig: Tuple) -> Tuple[bo
     clean_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2, 2))
     crack_thresh = cv2.morphologyEx(crack_thresh, cv2.MORPH_OPEN, clean_kernel)
 
-    # Directional bridge vertikal untuk menyambung fraktur rambut yang terputus pori
-    bridge_v = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 21))
-    crack_bridged = cv2.morphologyEx(crack_thresh, cv2.MORPH_CLOSE, bridge_v)
+    # Closing ringan untuk menyambung fraktur rambut segala arah yang terputus pori
+    bridge_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    crack_bridged = cv2.morphologyEx(crack_thresh, cv2.MORPH_CLOSE, bridge_k)
 
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(crack_bridged)
 
@@ -750,19 +758,24 @@ def detect_physical_cracks(img_rgb: np.ndarray, ellipse_orig: Tuple) -> Tuple[bo
         aspect = float(max(cw, ch) / max(1, min(cw, ch)))
         fill_ratio = float(area / max(1, cw * ch))
         thickness = min(cw, ch)
+        peak_bh = int(np.max(bh_egg[labels == i]))
 
         cx_box = left + cw / 2.0
         cy_box = top + ch / 2.0
         norm_dist = (((cx_box - cx_e)**2) / (rad_x**2)) + (((cy_box - cy_e)**2) / (rad_y**2))
 
-        # Kriteria fraktur fisik retak nyata:
-        # 1. Aspek vertikal dominan (ch > cw) dan rasio memanjang (aspect >= 2.0)
-        # 2. Panjang diagonal fraktur nyata (diag >= 35.0px)
-        # 3. Ketebalan linier rambut (thickness <= 25px, bukan bayangan permukaan luas)
-        # 4. Batas luas komponen garis (area <= 2000px, bukan noda/shading cangkang)
-        # 5. Bukan bidang padat (fill_ratio < 0.65)
-        # 6. Berada di dalam badan cangkang telur (norm_dist <= 0.82)
-        if ch > cw and aspect >= 2.0 and diag >= 35.0 and thickness <= 25 and area <= 2000 and fill_ratio < 0.65 and norm_dist <= 0.82:
+        # Kriteria 1: Fraktur garis memanjang (vertikal, horizontal, diagonal, melengkung)
+        is_line_crack = (
+            aspect >= 1.5 and diag >= 22.0 and thickness <= 30
+            and area <= 2800 and fill_ratio < 0.72 and norm_dist <= 0.85
+        )
+        # Kriteria 2: Penyok / retak bintang (impact dent) di bagian dalam cangkang dengan kontras blackhat kuat
+        is_dent_crack = (
+            area >= 80 and diag >= 16.0 and thickness <= 30
+            and area <= 1800 and norm_dist <= 0.70 and peak_bh >= 22
+        )
+
+        if is_line_crack or is_dent_crack:
             raw_cracks.append({
                 "bbox": [left, top, left + cw, top + ch],
                 "area": area,
