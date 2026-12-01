@@ -733,19 +733,19 @@ def run_inspection_pipeline(
             resp_not_egg["captured_image"] = captured_b64
         return _sanitize_for_json(resp_not_egg)
 
-    # Kesimpulan multi-angle 360 derajat untuk telur valid
+    # Kesimpulan inspeksi cangkang untuk telur valid (1 kali potret / single capture)
     if has_crack:
         dominant_defect_360 = "cracked"
         final_conf_360 = crack_conf
-        note_360 = f"Retak terdeteksi pada sudut cangkang: {', '.join([f'Sudut {i}' for i in crack_angles])}"
+        note_360 = "Retak terdeteksi pada permukaan cangkang"
     elif has_dirt:
         dominant_defect_360 = "dirt"
         final_conf_360 = dirt_conf
-        note_360 = f"Kotoran cangkang terdeteksi pada sudut: {', '.join([f'Sudut {i}' for i in dirt_angles])}"
+        note_360 = "Kotoran terdeteksi pada permukaan cangkang"
     else:
         dominant_defect_360 = "good"
         final_conf_360 = round(float(np.mean(good_confs)) if good_confs else 0.985, 4)
-        note_360 = f"Semua {valid_egg_count} sudut cangkang terdeteksi bersih dan utuh (360°)"
+        note_360 = "Permukaan cangkang terdeteksi bersih dan utuh"
 
     if best_shape_result is None:
         best_shape_result = {

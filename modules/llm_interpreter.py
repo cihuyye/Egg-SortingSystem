@@ -242,13 +242,11 @@ def build_inspection_prompt(inspection_data: Dict[str, Any]) -> str:
     summary = inspection_data.get("inspection_summary", {})
     geometry = inspection_data.get("opencv_geometry_inspection", {})
     grading = inspection_data.get("final_grading_decision", {})
-    total_angles = inspection_data.get("total_angles", 1)
 
     prompt = f"""Tolong susun interpretasi naratif audit mutu telur berikut berdasarkan standar SNI 3926:2023:
 
 [DATA HASIL INSPEKSI COMPUTER VISION]
 1. CANGKANG LUAR (YOLOv8-seg Inspection):
-   - Total Citra Diperiksa: {total_angles} citra
    - Kesimpulan Dominan: {summary.get('dominant_defect', 'good').upper()}
    - Keyakinan Deteksi: {summary.get('confidence', 1.0) * 100:.1f}%
    - Cacat Retak: {'DITEMUKAN RETAK' if summary.get('has_crack') else 'Bebas Retak (Utuh)'}

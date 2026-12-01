@@ -16,8 +16,8 @@ Proyek ini adalah sistem inspeksi dan sortir mutu telur ayam konsumsi otomatis b
          ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │ 1. WORKSHOP SISTEM TERTANAM (HARDWARE & AKUISISI)                      │
-│ - Modul Kamera ESP32-CAM (Akuisisi video stream cangkang telur)        │
-│ - Konveyor Roller Pemutar Otomatis                                     │
+│ - Modul Kamera ESP32-CAM (Akuisisi citra tunggal cangkang telur)       │
+│ - Konveyor Sortir Otomatis (Single-Capture Zona Kamera)                │
 │ - Aktuator Pemilah: Gate 1 (Grade A/Mutu I), Gate 2 (Grade B/Mutu II),  │
 │   Gate 3 / Ejector (Grade C/Reject)                                    │
 └──────────────────────────────────┬─────────────────────────────────────┘
