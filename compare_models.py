@@ -136,7 +136,7 @@ def draw_bounding_boxes(
     w: int = img.shape[1]
 
     for b, l, s in zip(boxes, labels, scores):
-        x1, y1, x2, y2 = [int(round(float(coord))) for coord in b]
+        x1, y1, x2, y2 = [round(float(coord)) for coord in b]
         x1 = max(0, min(x1, w - 1))
         y1 = max(0, min(y1, h - 1))
         x2 = max(0, min(x2, w - 1))
@@ -218,11 +218,11 @@ def generate_comparison_plots(
     fig: Any
     ax: Any
     fig, ax = plt.subplots(figsize=(10, 5.5))
-    rects1: Any = ax.bar(x - width / 2, yolo_vals, width, label="YOLOv8 Nano", color="#0284c7")
+    rects1: Any = ax.bar(x - width / 2, yolo_vals, width, label="YOLOv8n-seg", color="#0284c7")
     rects2: Any = ax.bar(x + width / 2, retina_vals, width, label="RetinaNet (ResNet-50 FPN)", color="#ea580c")
 
     ax.set_ylabel("Skor (%)", fontsize=11, fontweight="bold")
-    ax.set_title("Komparasi Metrik Akurasi: YOLOv8 Nano vs RetinaNet", fontsize=13, fontweight="bold")
+    ax.set_title("Komparasi Metrik Akurasi: YOLOv8n-seg vs RetinaNet", fontsize=13, fontweight="bold")
     ax.set_xticks(x)
     ax.set_xticklabels(metrics_labels, fontsize=10, fontweight="bold")
     ax.legend(fontsize=11)
@@ -252,54 +252,67 @@ def generate_comparison_plots(
     plt.close()
 
     # 2. Scatter Plot: Speed vs Accuracy Trade-off
-    fig, ax = plt.subplots(figsize=(8, 5))
-    ax.scatter(
-        yolo_eff["latency_ms"],
-        float(yolo_metrics["mAP50"]) * 100,
-        color="#0284c7",
-        s=350,
-        alpha=0.8,
-        edgecolors="black",
-        label=f"YOLOv8n ({yolo_eff['size_mb']:.1f} MB)",
-    )
-    ax.scatter(
-        retina_eff["latency_ms"],
-        float(retina_metrics["mAP50"]) * 100,
-        color="#ea580c",
-        s=700,
-        alpha=0.8,
-        edgecolors="black",
-        label=f"RetinaNet ({retina_eff['size_mb']:.1f} MB)",
-    )
-
     yolo_map50_pct: float = float(yolo_metrics["mAP50"]) * 100
     retina_map50_pct: float = float(retina_metrics["mAP50"]) * 100
 
+    fig, ax = plt.subplots(figsize=(8.5, 5.2))
+    ax.scatter(
+        yolo_eff["latency_ms"],
+        yolo_map50_pct,
+        color="#0284c7",
+        s=350,
+        alpha=0.85,
+        edgecolors="black",
+        label=f"YOLOv8n-seg ({yolo_eff['size_mb']:.2f} MB)",
+        zorder=3,
+    )
+    ax.scatter(
+        retina_eff["latency_ms"],
+        retina_map50_pct,
+        color="#ea580c",
+        s=700,
+        alpha=0.85,
+        edgecolors="black",
+        label=f"RetinaNet ({retina_eff['size_mb']:.2f} MB)",
+        zorder=3,
+    )
+
+    x_max: float = max(yolo_eff["latency_ms"], retina_eff["latency_ms"], 100.0)
+    y_min: float = min(yolo_map50_pct, retina_map50_pct)
+    y_max: float = max(yolo_map50_pct, retina_map50_pct)
+    y_pad: float = max(2.5, (y_max - y_min) * 0.45)
+    ax.set_xlim(-0.08 * x_max, x_max * 1.15)
+    ax.set_ylim(max(0.0, y_min - y_pad), min(100.0, y_max + y_pad))
+
     ax.annotate(
-        f"YOLOv8 Nano\n{yolo_eff['latency_ms']:.1f} ms | {yolo_eff['fps']:.0f} FPS\nmAP50: {yolo_map50_pct:.1f}%",
+        f"YOLOv8n-seg\n{yolo_eff['latency_ms']:.1f} ms | {yolo_eff['fps']:.1f} FPS\nmAP50: {yolo_map50_pct:.2f}%",
         xy=(yolo_eff["latency_ms"], yolo_map50_pct),
-        xytext=(15, -15),
+        xytext=(18, -10),
         textcoords="offset points",
+        ha="left",
+        va="center",
         fontsize=9,
         fontweight="bold",
-        bbox=dict(boxstyle="round,pad=0.3", fc="#e0f2fe", ec="#0284c7"),
+        bbox=dict(boxstyle="round,pad=0.35", fc="#e0f2fe", ec="#0284c7"),
     )
 
     ax.annotate(
-        f"RetinaNet (ResNet-50)\n{retina_eff['latency_ms']:.1f} ms | {retina_eff['fps']:.0f} FPS\nmAP50: {retina_map50_pct:.1f}%",
+        f"RetinaNet (ResNet-50)\n{retina_eff['latency_ms']:.1f} ms | {retina_eff['fps']:.1f} FPS\nmAP50: {retina_map50_pct:.2f}%",
         xy=(retina_eff["latency_ms"], retina_map50_pct),
-        xytext=(-30, -35),
+        xytext=(-18, 22),
         textcoords="offset points",
+        ha="right",
+        va="bottom",
         fontsize=9,
         fontweight="bold",
-        bbox=dict(boxstyle="round,pad=0.3", fc="#ffedd5", ec="#ea580c"),
+        bbox=dict(boxstyle="round,pad=0.35", fc="#ffedd5", ec="#ea580c"),
     )
 
     ax.set_xlabel("Latensi Inferensi (ms / citra) - Makin kiri makin cepat", fontsize=10, fontweight="bold")
     ax.set_ylabel("Akurasi mAP@0.50 (%) - Makin atas makin akurat", fontsize=10, fontweight="bold")
     ax.set_title("Analisis Trade-Off: Kecepatan vs Akurasi Deteksi Telur", fontsize=12, fontweight="bold")
     ax.grid(True, linestyle="--", alpha=0.4)
-    ax.legend(loc="lower right", fontsize=10)
+    ax.legend(loc="upper right", fontsize=10)
 
     plt.tight_layout()
     scatter_path: str = os.path.join(output_dir, "speed_vs_accuracy.png")
@@ -425,10 +438,22 @@ def main() -> None:  # noqa: C901
     side_by_side_dir: str = os.path.join(args.output_dir, "side_by_side")
     os.makedirs(side_by_side_dir, exist_ok=True)
 
-    # Warm-up GPU
+    # Warm-up (GPU & CPU) agar iterasi pertama tidak terdistorsi cold-start JIT
+    dummy: Any = torch.zeros((1, 3, args.imgsz, args.imgsz), device=device)
     if device.type == "cuda":
-        dummy: Any = torch.zeros((1, 3, args.imgsz, args.imgsz), device=device)
         for _wu in range(5):
+            retina_model(dummy)
+    elif len(dataset) > 0:
+        _ = list(
+            yolo_model.predict(
+                source=dataset.image_paths[0],
+                conf=args.eval_conf,
+                imgsz=args.imgsz,
+                verbose=False,
+                device=args.device,
+            )
+        )
+        with torch.no_grad():
             retina_model(dummy)
 
     for idx in range(len(dataset)):
@@ -584,9 +609,9 @@ def main() -> None:  # noqa: C901
 
     # 7. Tampilkan Ringkasan di Terminal
     print("\n" + "=" * 80)
-    print("📊 TABEL PERBANDINGAN KOMPREHENSIF: YOLOV8 NANO VS RETINANET")
+    print("📊 TABEL PERBANDINGAN KOMPREHENSIF: YOLOV8N-SEG VS RETINANET")
     print("=" * 80)
-    print(f"{'Parameter Evaluasi':<32} | {'YOLOv8 Nano':<20} | {'RetinaNet (ResNet-50)':<22}")
+    print(f"{'Parameter Evaluasi':<32} | {'YOLOv8n-seg':<20} | {'RetinaNet (ResNet-50)':<22}")
     print("-" * 80)
     print(f"{'Backbone Network':<32} | {'Modified CSPDarknet':<20} | {'Deep ResNet-50 + FPN':<22}")
     print(f"{'Detection Head Paradigm':<32} | {'Anchor-Free Decoupled':<20} | {'Anchor-Based MultiScale':<22}")
@@ -610,8 +635,22 @@ def main() -> None:  # noqa: C901
     retina_ap_cracked: float = float(retina_metrics["per_class_AP50"]["cracked"]) * 100
     retina_ap_dirt: float = float(retina_metrics["per_class_AP50"]["dirt"]) * 100
 
+    yolo_p_cracked: float = float(yolo_metrics.get("per_class_precision", {}).get("cracked", 0.0)) * 100
+    yolo_p_dirt: float = float(yolo_metrics.get("per_class_precision", {}).get("dirt", 0.0)) * 100
+    retina_p_cracked: float = float(retina_metrics.get("per_class_precision", {}).get("cracked", 0.0)) * 100
+    retina_p_dirt: float = float(retina_metrics.get("per_class_precision", {}).get("dirt", 0.0)) * 100
+
+    yolo_r_cracked: float = float(yolo_metrics.get("per_class_recall", {}).get("cracked", 0.0)) * 100
+    yolo_r_dirt: float = float(yolo_metrics.get("per_class_recall", {}).get("dirt", 0.0)) * 100
+    retina_r_cracked: float = float(retina_metrics.get("per_class_recall", {}).get("cracked", 0.0)) * 100
+    retina_r_dirt: float = float(retina_metrics.get("per_class_recall", {}).get("dirt", 0.0)) * 100
+
     print(f"{'AP50 - Cracked (Retak) (%)':<32} | {yolo_ap_cracked:<20.2f} | {retina_ap_cracked:<22.2f}")
     print(f"{'AP50 - Dirt (Kotoran) (%)':<32} | {yolo_ap_dirt:<20.2f} | {retina_ap_dirt:<22.2f}")
+    print(f"{'Precision - Cracked (%)':<32} | {yolo_p_cracked:<20.2f} | {retina_p_cracked:<22.2f}")
+    print(f"{'Precision - Dirt (%)':<32} | {yolo_p_dirt:<20.2f} | {retina_p_dirt:<22.2f}")
+    print(f"{'Recall - Cracked (%)':<32} | {yolo_r_cracked:<20.2f} | {retina_r_cracked:<22.2f}")
+    print(f"{'Recall - Dirt (%)':<32} | {yolo_r_dirt:<20.2f} | {retina_r_dirt:<22.2f}")
     print("-" * 80)
     print(f"{'Model File Size (MB)':<32} | {yolo_eff['size_mb']:<20.2f} | {retina_eff['size_mb']:<22.2f}")
     print(f"{'Parameter Count (Juta)':<32} | {yolo_eff['params_m']:<20.2f} | {retina_eff['params_m']:<22.2f}")
@@ -639,24 +678,26 @@ def main() -> None:  # noqa: C901
 
     with open(report_md_path, "w", encoding="utf-8") as f:
         f.write(
-            f"# 🥚 Laporan Komparasi: YOLOv8 Nano vs RetinaNet (ResNet-50 FPN)\n"
+            f"# 🥚 Laporan Komparasi: YOLOv8n-seg vs RetinaNet (ResNet-50 FPN)\n"
             f"**Proyek:** Sistem Sortir Mutu Telur Otomatis Berdasarkan SNI 3926:2023  \n"
             f"**Dataset Pengujian:** `{args.dataset_dir}/{args.split}` ({len(dataset)} citra independen)  \n"
             f"**Perangkat:** `{device}` ({device_name})  \n"
             f"\n---\n\n"
             f"## 1. Tabel Perbandingan Metrik Kinerja\n\n"
-            f"| Parameter Komparasi | YOLOv8 Nano (`yolov8n.pt`) | RetinaNet (`ResNet-50 FPN`) | Selisih / Analisis |\n"
+            f"| Parameter Komparasi | YOLOv8n-seg (`best.pt`) | RetinaNet (`ResNet-50 FPN`) | Selisih / Analisis |\n"
             f"| :--- | :---: | :---: | :---: |\n"
             f"| **Arsitektur Backbone** | Modified CSPDarknet53 | Deep ResNet-50 + FPN | ResNet-50 lebih dalam & berat |\n"
             f"| **Mekanisme Deteksi** | Anchor-Free Decoupled Head | Anchor-Based Multi-scale Head | YOLOv8 lebih modern & fleksibel |\n"
             f"| **Fungsi Loss** | CIoU + DFL + BCE | Focal Loss + Smooth L1 | Focal Loss unggul atasi imbalance |\n"
             f"| **mAP @ 0.50** | **{ym50:.2f}%** | **{rm50:.2f}%** | {map50_diff_sign}{map50_diff:.2f}% |\n"
             f"| **mAP @ 0.50:0.95** | **{ym50_95:.2f}%** | **{rm50_95:.2f}%** | {map50_95_diff_sign}{map50_95_diff:.2f}% |\n"
-            f"| **Presisi (Precision)** | {yolo_p_val*100:.2f}% | {retina_p_val*100:.2f}% | Tingkat akurasi deteksi positif |\n"
-            f"| **Recall** | {yolo_r_val*100:.2f}% | {retina_r_val*100:.2f}% | Sensitivitas menangkap cacat |\n"
+            f"| **Presisi (Precision, F1-opt)** | {yolo_p_val*100:.2f}% | {retina_p_val*100:.2f}% | Tingkat akurasi deteksi positif (titik F1-optimal) |\n"
+            f"| **Recall (F1-opt)** | {yolo_r_val*100:.2f}% | {retina_r_val*100:.2f}% | Sensitivitas menangkap cacat (titik F1-optimal) |\n"
             f"| **F1-Score** | {yolo_f1*100:.2f}% | {retina_f1*100:.2f}% | Harmonic mean presisi & recall |\n"
             f"| **AP50 Cracked (Retak)** | {yolo_ap_cracked:.2f}% | {retina_ap_cracked:.2f}% | Deteksi retakan rambut |\n"
             f"| **AP50 Dirt (Kotoran)** | {yolo_ap_dirt:.2f}% | {retina_ap_dirt:.2f}% | Deteksi noda kotoran |\n"
+            f"| **Precision Cracked / Dirt** | {yolo_p_cracked:.2f}% / {yolo_p_dirt:.2f}% | {retina_p_cracked:.2f}% / {retina_p_dirt:.2f}% | Presisi per kelas cacat |\n"
+            f"| **Recall Cracked / Dirt** | {yolo_r_cracked:.2f}% / {yolo_r_dirt:.2f}% | {retina_r_cracked:.2f}% / {retina_r_dirt:.2f}% | Recall per kelas cacat |\n"
             f"| **Ukuran Bobot File** | **{yolo_eff['size_mb']:.2f} MB** | **{retina_eff['size_mb']:.2f} MB** "
             f"| YOLOv8 ~{retina_ratio_size:.1f}x lebih ringkas |\n"
             f"| **Jumlah Parameter** | **{yolo_eff['params_m']:.2f} Juta** | **{retina_eff['params_m']:.2f} Juta** "

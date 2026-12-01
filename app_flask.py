@@ -268,7 +268,7 @@ def _get_lan_ip() -> str:
 
 
 def _normalize_cam_base_url(url: str) -> str:
-    clean = str(url or "").strip().rstrip("/")
+    clean = (url or "").strip().rstrip("/")
     if not clean:
         return "http://10.28.92.26"
     if clean.endswith("/capture"):
@@ -468,15 +468,20 @@ def run_inspection_pipeline(
         except Exception:
             pass
 
+        is_valid_raw = bool(transform_info.get("is_valid_raw", False))
+        reject_reason = str(transform_info.get("reject_reason", ""))
+
         detections: List[Dict[str, Any]] = []
 
-        # Validasi keberadaan morfologi telur ayam via OpenCV
-        shape_res = measure_egg_shape_and_size(np_img, base_px_to_mm=0.120)
-        print(f"[PREDICT] Angle {idx}: shape_res = {shape_res}")
-        is_valid_egg = (shape_res is not None and shape_res.get("is_valid_egg", False))
+        # Validasi keberadaan morfologi telur ayam pada kontur MENTAH sebelum masking elips,
+        # lalu ukur dimensi SNI pada canvas ternormalisasi (target_egg_height=416px -> ~56mm pada 0.135 mm/px)
+        shape_res = measure_egg_shape_and_size(np_img, base_px_to_mm=0.135, is_normalized=True) if is_valid_raw else None
+        print(f"[PREDICT] Angle {idx}: is_valid_raw={is_valid_raw}, reject_reason={reject_reason}, shape_res = {shape_res}")
+        is_valid_egg = is_valid_raw and (shape_res is not None and shape_res.get("is_valid_egg", False))
         print(f"[PREDICT] Angle {idx}: is_valid_egg = {is_valid_egg}")
 
         if not is_valid_egg:
+            # Citra bukan telur ayam konsumsi (misal: TWS, kotak, tangkapan layar UI, benda asing)
             angles_results.append({
                 "angle_index": idx,
                 "filename": fname or f"sudut_{idx}.jpg",
@@ -486,6 +491,7 @@ def run_inspection_pipeline(
                 "detections": [],
                 "preprocessed_image": preprocessed_b64,
                 "lighting_analysis": lighting_analysis,
+                "validation_reason": reject_reason or "bukan_telur",
                 "error_message": "Objek bukan telur ayam atau cangkang telur tidak terdeteksi secara valid."
             })
             continue
@@ -683,64 +689,6 @@ def run_inspection_pipeline(
             "preprocessed_image": preprocessed_b64,
             "lighting_analysis": lighting_analysis
         })
-
-        # 4. Evaluasi apakah ada telur valid yang terdeteksi
-        if valid_egg_count == 0:
-            if FIREBASE_AVAILABLE and firebase_db_ref:
-                try:
-                    not_egg_payload = {
-                        "is_egg": False,
-                        "final_grade": "BUKAN TELUR",
-                        "grade_code": "NOT_EGG",
-                        "gate": 0,
-                        "dominant_defect": "unknown",
-                        "confidence": 0.0,
-                        "shape_index": 0.0,
-                        "weight_estimate_g": 0.0,
-                        "sorting_action": "Bukan Telur: Objek diabaikan",
-                        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
-                    }
-                    firebase_db_ref.child("current_sorting").set(not_egg_payload)
-                except Exception:
-                    pass
-
-            return jsonify({
-                "status": "not_egg",
-                "is_egg": False,
-                "total_angles": len(uploaded_files),
-                "inspection_summary": {
-                    "dominant_defect": "unknown",
-                    "confidence": 0.0,
-                    "notes": "Objek bukan telur ayam atau cangkang telur tidak terdeteksi secara jelas.",
-                    "has_crack": False,
-                    "has_dirt": False
-                },
-                "angles": angles_results,
-                "opencv_geometry_inspection": {
-                    "length_mm": 0,
-                    "width_mm": 0,
-                    "esi_percentage": 0,
-                    "shape_status": "Bukan Telur",
-                    "estimated_weight_gram": 0,
-                    "size_category": "Tidak Terdeteksi"
-                },
-                "final_grading_decision": {
-                    "grade": "BUKAN TELUR",
-                    "grade_code": "NOT_EGG",
-                    "yolo_primary_factor": "Objek Tidak Dikenali Sebagai Telur Ayam",
-                    "reason": "Citra yang diunggah tidak memenuhi morfologi fisik cangkang, kontur elipsoid, dan warna cangkang telur ayam konsumsi.",
-                    "hardware_sorting_action": "Bypass / Peringatan: Letakkan telur ayam di atas konveyor inspeksi",
-                    "size_info": "Tidak Terdeteksi",
-                    "standard_reference": "SNI 3926:2023 (Telur Ayam Konsumsi)"
-                },
-                "llm_interpretation": "⚠️ Peringatan Sistem: Objek pada citra yang diunggah tidak teridentifikasi sebagai telur ayam konsumsi. Morfologi geometri, kontur cangkang, atau distribusi warna citra tidak sesuai dengan standar fisik telur ayam konsumsi (SNI 3926:2023). Silakan periksa kembali objek yang diletakkan pada kamera inspeksi.",
-                "llm_metadata": {
-                    "provider": "Sistem Validasi",
-                    "model": "Egg-Morphology-Validator",
-                    "role": "Auditor Mutu SNI",
-                    "status": "rejected"
-                }
-            }), 200
     if valid_egg_count == 0:
         resp_not_egg: Dict[str, Any] = {
             "status": "not_egg",
@@ -785,19 +733,19 @@ def run_inspection_pipeline(
             resp_not_egg["captured_image"] = captured_b64
         return _sanitize_for_json(resp_not_egg)
 
-    # Kesimpulan multi-angle 360 derajat untuk telur valid
+    # Kesimpulan inspeksi cangkang untuk telur valid (1 kali potret / single capture)
     if has_crack:
         dominant_defect_360 = "cracked"
         final_conf_360 = crack_conf
-        note_360 = f"Retak terdeteksi pada sudut cangkang: {', '.join([f'Sudut {i}' for i in crack_angles])}"
+        note_360 = "Retak terdeteksi pada permukaan cangkang"
     elif has_dirt:
         dominant_defect_360 = "dirt"
         final_conf_360 = dirt_conf
-        note_360 = f"Kotoran cangkang terdeteksi pada sudut: {', '.join([f'Sudut {i}' for i in dirt_angles])}"
+        note_360 = "Kotoran terdeteksi pada permukaan cangkang"
     else:
         dominant_defect_360 = "good"
         final_conf_360 = round(float(np.mean(good_confs)) if good_confs else 0.985, 4)
-        note_360 = f"Semua {valid_egg_count} sudut cangkang terdeteksi bersih dan utuh (360°)"
+        note_360 = "Permukaan cangkang terdeteksi bersih dan utuh"
 
     if best_shape_result is None:
         best_shape_result = {
@@ -843,40 +791,6 @@ def run_inspection_pipeline(
     if include_captured_image and captured_b64:
         response_data["captured_image"] = captured_b64
 
-        # 7. Integrasi LLM: Minta interpretasi naratif dari Google Gemini (gemini-3.5-flash)
-        custom_key = request.form.get("api_key") or request.headers.get("X-Gemini-Key")
-        llm_meta = get_llm_interpretation(response_data, custom_api_key=custom_key)
-        response_data["llm_interpretation"] = llm_meta.get("text", "")
-        response_data["llm_metadata"] = {
-            "provider": llm_meta.get("provider", "-"),
-            "model": llm_meta.get("model", "-"),
-            "role": llm_meta.get("role", "-"),
-            "status": llm_meta.get("status", "-")
-        }
-
-        # 8. Sinkronisasi Real-Time ke Firebase untuk Aktuator Konveyor ESP32
-        if FIREBASE_AVAILABLE and firebase_db_ref:
-            try:
-                final_grade_str = str(grading_result.get("final_grade", "Grade C (Reject)"))
-                grade_code_str = str(grading_result.get("grade_code", "REJECT"))
-                gate_num = 1 if grade_code_str == "MUTU_I" else (2 if grade_code_str == "MUTU_II" else 3)
-                sort_payload = {
-                    "is_egg": True,
-                    "final_grade": final_grade_str,
-                    "grade_code": grade_code_str,
-                    "gate": gate_num,
-                    "dominant_defect": dominant_defect,
-                    "confidence": round(float(final_conf * 100), 1),
-                    "shape_index": round(float(best_shape_result.get("shape_index_si", 0.0)), 2),
-                    "weight_estimate_g": round(float(best_shape_result.get("weight_estimate_gram", 0.0)), 2),
-                    "sorting_action": grading_result.get("sorting_action", ""),
-                    "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
-                }
-                firebase_db_ref.child("current_sorting").set(sort_payload)
-                firebase_db_ref.child("sorting_history").push(sort_payload)
-                print(f"[Firebase] ✅ Data sortir berhasil dikirim: {final_grade_str} (Gate {gate_num})")
-            except Exception as f_err:
-                print(f"[Firebase] ⚠️ Gagal update data sortir: {f_err}")
     llm_meta = get_llm_interpretation(response_data, custom_api_key=custom_api_key)
     response_data["llm_interpretation"] = llm_meta.get("text", "")
     response_data["llm_metadata"] = {
@@ -1203,6 +1117,9 @@ def sorter_watcher_loop():
     print("[WATCHER] 🔄 Firebase Sorter Pull-Watcher aktif memantau /sorter/status ...")
 
     while True:
+        if firebase_db_ref is None:
+            time.sleep(float(SORTER_CONFIG["poll_interval"]))
+            continue
         try:
             status_val = firebase_db_ref.child("sorter/status").get()
             if status_val == "READY_TO_CAPTURE":
