@@ -238,7 +238,7 @@ if FIREBASE_AVAILABLE and firebase_db_ref is not None:
 # KONFIGURASI SORTER END-TO-END (ESP32-CAM <-> PYTHON <-> FIREBASE <-> DEVKIT)
 # ==============================================================================
 SORTER_CONFIG: Dict[str, Any] = {
-    "esp32_cam_ip": os.environ.get("ESP32_CAM_URL", "http://192.168.1.11").strip().rstrip("/"),
+    "esp32_cam_ip": os.environ.get("ESP32_CAM_URL", "http://10.28.92.26").strip().rstrip("/"),
     "poll_interval": 0.25,
     "capture_timeout": 6.0,
     "trigger_mode": "esp32_push" if os.environ.get("SORTER_PULL_WATCHER", "0") != "1" else "flask_pull",
@@ -270,7 +270,7 @@ def _get_lan_ip() -> str:
 def _normalize_cam_base_url(url: str) -> str:
     clean = str(url or "").strip().rstrip("/")
     if not clean:
-        return "http://192.168.1.11"
+        return "http://10.28.92.26"
     if clean.endswith("/capture"):
         clean = clean[:-len("/capture")].rstrip("/")
     if not (clean.startswith("http://") or clean.startswith("https://")):
@@ -659,19 +659,7 @@ def run_inspection_pipeline(
                 "bbox_prep_xyxy": [prep_bx1, prep_by1, prep_bx2, prep_by2]
             }]
 
-            # Agregasi statistik seluruh citra
-            if angle_dominant == "cracked":
-                has_crack = True
-                if angle_max_conf > crack_conf:
-                    crack_conf = angle_max_conf
-                crack_angles.append(idx)
-            elif angle_dominant == "dirt":
-                has_dirt = True
-                if angle_max_conf > dirt_conf:
-                    dirt_conf = angle_max_conf
-                dirt_angles.append(idx)
-            else:
-                good_confs.append(angle_max_conf)
+        # Agregasi statistik seluruh citra
         if angle_dominant == "cracked":
             has_crack = True
             if angle_max_conf > crack_conf:
@@ -685,14 +673,6 @@ def run_inspection_pipeline(
         else:
             good_confs.append(angle_max_conf)
 
-            angles_results.append({
-                "angle_index": idx,
-                "filename": upload.filename or f"citra_{idx}.jpg",
-                "detected_class": angle_dominant,
-                "confidence": round(angle_max_conf, 4),
-                "total_detections": len(detections),
-                "detections": detections
-            })
         angles_results.append({
             "angle_index": idx,
             "filename": fname or f"sudut_{idx}.jpg",

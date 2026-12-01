@@ -28,12 +28,12 @@
 // ==============================================================================
 // KONFIGURASI WIFI, FIREBASE & FLASK SERVER
 // ==============================================================================
-const char* ssid          = "Kontrakan";
-const char* password      = "kosongdelapanlima";
+const char* ssid          = "hm";
+const char* password      = "zass@123";
 const char* firebaseHost  = "https://eggsort-ai-default-rtdb.asia-southeast1.firebasedatabase.app";
 
 // IP Fallback komputer yang menjalankan app_flask.py (akan di-override otomatis dari Firebase /sorter/config)
-String flaskHost = "192.168.1.7";
+String flaskHost = "10.28.92.26";
 int    flaskPort = 8000;
 
 // Interval polling sinyal konveyor berhenti (/sorter/status) dalam ms
@@ -43,7 +43,7 @@ const unsigned long FIREBASE_POLL_INTERVAL = 300;
 #define FLASH_LED_PIN     4
 #define LED_PWM_CHANNEL   2     // Channel terpisah dari kamera (channel 0)
 #define LED_PWM_FREQ      5000  // Frekuensi 5 kHz (anti-flicker di kamera)
-#define LED_PWM_RES       4     // Resolusi 8-bit (0 - 255)
+#define LED_PWM_RES       2     // Resolusi 8-bit (0 - 255)
 
 // Pinout untuk AI-Thinker ESP32-CAM
 #define PWDN_GPIO_NUM     32

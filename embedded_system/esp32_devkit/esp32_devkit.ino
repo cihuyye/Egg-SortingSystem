@@ -25,8 +25,8 @@
 #include <ESP32Servo.h>
 
 // --- KONFIGURASI WIFI & FIREBASE RTDB ---
-const char* WIFI_SSID     = "Kontrakan";
-const char* WIFI_PASSWORD = "kosongdelapanlima";
+const char* WIFI_SSID     = "hm";
+const char* WIFI_PASSWORD = "zass@123";
 const char* FIREBASE_HOST = "https://eggsort-ai-default-rtdb.asia-southeast1.firebasedatabase.app";
 const char* FIREBASE_AUTH = ""; // Kosong jika RTDB rules public read/write
 

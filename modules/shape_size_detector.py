@@ -69,9 +69,11 @@ def validate_egg_candidate(img_rgb: np.ndarray, cnt: np.ndarray, total_area: int
             return False, None, 0.0
 
         # 5. KESERAGAMAN TEKSTUR & ANTI-BENDA-ASING (menolak salak bersisik, TWS bermotif/stiker, kain, tangan, dll.)
+        #    Catatan: telur dengan pantulan flash + bayangan tepi wajar memiliki std RGB 35-55,
+        #    sehingga batas std RGB dilonggarkan ke 58.0 dan tekstur dicek memakai GaussianBlur agar kebal noise JPEG.
         _, std_rgb = cv2.meanStdDev(img_rgb, mask=mask_single)
         mean_std = float(np.mean(std_rgb))
-        if mean_std > 38.0:
+        if mean_std > 58.0:
             return False, None, 0.0
 
         # Analisis permukaan dalam cangkang (erosi agar tepi luar elips tidak ikut terhitung)
@@ -79,14 +81,15 @@ def validate_egg_candidate(img_rgb: np.ndarray, cnt: np.ndarray, total_area: int
         mask_inner = cv2.erode(mask_single, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_px, erode_px)))
         if cv2.countNonZero(mask_inner) > 50:
             gray_check = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2GRAY)
-            lap = np.abs(cv2.Laplacian(gray_check, cv2.CV_32F, ksize=3))
+            gray_smooth = cv2.GaussianBlur(gray_check, (5, 5), 0)
+            lap = np.abs(cv2.Laplacian(gray_smooth, cv2.CV_32F, ksize=3))
             lap_mean = float(np.mean(lap[mask_inner > 0]))
-            edges = cv2.Canny(gray_check, 40, 120)
+            edges = cv2.Canny(gray_smooth, 45, 130)
             edge_density = float(np.mean(edges[mask_inner > 0] > 0) * 100.0)
 
-            # Kulit telur asli halus (lap_mean ~ 2-4, edge_density < 2%).
+            # Kulit telur asli halus (lap_mean ~ 1-3, edge_density < 2%).
             # Benda bersisik (salak) atau bergambar/teks/stiker (TWS) memiliki kepadatan tepi & kekasaran tinggi.
-            if lap_mean > 7.5 or edge_density > 4.5:
+            if lap_mean > 6.5 or edge_density > 4.0:
                 return False, None, 0.0
 
             # Tolak objek warna-warni / stiker mencolok (variasi saturasi tinggi + banyak piksel sangat jenuh)
@@ -321,11 +324,25 @@ def preprocess_egg_image(
     if mask_diff[0, 0] > 128:
         mask_diff = cv2.bitwise_not(mask_diff)
 
+    # 3. Segmentasi Kecerahan (HSV Value): memisahkan telur terang dari alas spons/konveyor bertekstur
+    v_blur = cv2.GaussianBlur(hsv_det[:, :, 2], (9, 9), 0)
+    _, mask_v = cv2.threshold(v_blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    if mask_v[0, 0] > 128:
+        mask_v = cv2.bitwise_not(mask_v)
+
+    # 4. Segmentasi Otsu Foreground-only (mengabaikan pinggir hitam agar telur terpisah dari alas berwarna)
+    candidate_masks = [mask_s, mask_diff, mask_v]
+    fg_vals = v_blur[v_blur > 35]
+    if fg_vals.size > 500:
+        fg_otsu_t, _ = cv2.threshold(fg_vals.reshape(-1, 1), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        _, mask_v_fg = cv2.threshold(v_blur, int(fg_otsu_t), 255, cv2.THRESH_BINARY)
+        candidate_masks.append(mask_v_fg)
+
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
     best_ellipse = None
     best_score = -1.0
 
-    for raw_mask in [mask_s, mask_diff]:
+    for raw_mask in candidate_masks:
         m_clean = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, kernel)
         m_clean = cv2.morphologyEx(m_clean, cv2.MORPH_CLOSE, kernel)
 
@@ -359,6 +376,9 @@ def preprocess_egg_image(
             cv2.drawContours(mask_single, [cnt], -1, 255, -1)
             cnt_sat = cv2.mean(hsv_det[:, :, 1], mask=mask_single)[0]
             score = solidity * 100.0 + (1.0 - abs(aspect - 0.75)) * 50.0 + (cnt_sat / 255.0) * 50.0
+            is_valid_cand, _, val_score = validate_egg_candidate(arr_det, cnt, h_det * w_det)
+            if is_valid_cand:
+                score += 200.0 + val_score * 20.0
             if score > best_score:
                 best_score = score
                 best_ellipse = ellipse

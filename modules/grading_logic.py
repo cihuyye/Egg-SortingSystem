@@ -35,11 +35,10 @@ def evaluate_final_grade(
     - Grade B (Mutu II SNI):
       * Kerabang utuh, boleh sedikit bernoda (maks. 1/32 atau <= 3.125% luas permukaan,
         tidak ditemukan kotoran; YOLOv8: 'dirt')
-      * Bentuk tetap Normal (Egg Shape Index 72% - 76%)
-    - Grade C (Reject - Menggabungkan Mutu III SNI & Afkir/Tidak Utuh):
+      * ATAU Bentuk di luar batas normal ideal (< 72% atau > 76%)
+    - Grade C (Reject):
       * Kerabang retak / tidak utuh (YOLOv8: 'cracked')
-      * ATAU Noda > 1/32 (> 3.125%, meliputi Mutu III SNI s/d 1/16 maupun > 1/16)
-      * ATAU Bentuk abnormal (Egg Shape Index < 72% atau > 76%, kategori Mutu III SNI)
+      * ATAU Noda > 1/32 (> 3.125%, melebihi batas Mutu II)
     """
     si = float(shape_dict.get("esi_percentage", 74.0))
     size_cat = str(shape_dict.get("size_category", "Sedang"))
@@ -80,38 +79,26 @@ def evaluate_final_grade(
             "size_info": f"{size_cat} ({weight_g:.1f}g)"
         }
 
-    # 3. Bentuk Abnormal (SI < 72% atau > 76%):
-    #    Dalam SNI 3926:2023 Tabel 1, Mutu I & II wajib Normal (SI 72-76), sedangkan Abnormal
-    #    termasuk Mutu III -> pada proyek ini masuk Grade C (Reject).
+    # ==========================================================================
+    # ATURAN 2: EVALUASI GRADE B / MUTU II (SEDIKIT NODA <= 1/32 ATAU BENTUK DI LUAR 72-76%)
+    # ==========================================================================
     is_dirty = (yolo_defect_class == "dirt")
     is_abnormal_shape = (si < 72.0 or si > 76.0)
 
-    if is_abnormal_shape:
-        reasons = [f"Indeks bentuk {si:.1f}% di luar standar Normal SNI 72-76% (kategori Abnormal / Mutu III SNI -> dialihkan ke Grade C / Reject)"]
+    if is_dirty or is_abnormal_shape:
+        reasons = []
         if is_dirty:
-            reasons.append("Terdapat noda ringan pada kerabang")
-        return {
-            "final_grade": "Grade C (Reject)",
-            "grade_code": "REJECT",
-            "yolo_primary_factor": f"Bentuk Abnormal (SI {si:.1f}%)" + (f" + Dirt ({yolo_confidence:.1%})" if is_dirty else ""),
-            "sorting_action": "Gate 3 / Reject Ejector: Alihkan ke wadah Grade C (Reject)",
-            "sni_action": "Bentuk telur abnormal (SI < 72% atau > 76%) termasuk kategori Mutu III pada SNI 3926:2023 Tabel 1. Pada sistem 3-jalur ini dialihkan ke Grade C (Reject).",
-            "reason": "; ".join(reasons),
-            "standard_reference": "SNI 3926:2023 Tabel 1 Poin 1.a (Bentuk Abnormal / Mutu III -> Grade C Reject)",
-            "size_info": f"{size_cat} ({weight_g:.1f}g)"
-        }
+            reasons.append("Kerabang terdapat sedikit noda ringan (toleransi <= 1/32 luas permukaan SNI Tabel 1)")
+        if is_abnormal_shape:
+            reasons.append(f"Indeks bentuk {si:.1f}% di luar standar ideal SNI 72-76% (agak lonjong/bulat)")
 
-    # ==========================================================================
-    # ATURAN 2: EVALUASI GRADE B / MUTU II (SEDIKIT NODA <= 1/32 & BENTUK NORMAL)
-    # ==========================================================================
-    if is_dirty:
         return {
             "final_grade": "Grade B (Mutu II)",
             "grade_code": "MUTU_II",
-            "yolo_primary_factor": f"Kerabang: {yolo_defect_class} ({yolo_confidence:.1%})",
+            "yolo_primary_factor": f"Kerabang: {yolo_defect_class} ({yolo_confidence:.1%})" if is_dirty else f"Bentuk SI {si:.1f}%",
             "sorting_action": f"Gate 2: Alihkan ke jalur Grade B / Mutu II ({size_cat})",
-            "sni_action": "Memenuhi syarat Mutu II SNI 3926:2023 Tabel 1 (kerabang utuh, bentuk Normal SI 72-76%, sedikit noda maksimal 1/32 luas permukaan tanpa kotoran). Gunakan pembersihan kering dan kemas sesuai Pasal 8-9.",
-            "reason": f"Kerabang utuh dengan sedikit noda ringan (toleransi <= 1/32 SNI Tabel 1) dan bentuk Normal (SI {si:.1f}%)",
+            "sni_action": "Memenuhi konsumsi reguler & bahan baku industri pangan (bakery/mie). Sanitasi kering noda kerabang <= 1/32 (Tabel 1 SNI 3926:2023). Prioritaskan distribusi cepat.",
+            "reason": "; ".join(reasons),
             "standard_reference": "SNI 3926:2023 Tabel 1 Syarat Mutu II",
             "size_info": f"{size_cat} ({weight_g:.1f}g)"
         }
